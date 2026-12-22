@@ -1,0 +1,7 @@
+.refs/
+node_modules/
+dist/
+.output/
+*.log
+/workflow.json*
+/workflow.conflict-*

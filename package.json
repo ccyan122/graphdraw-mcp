@@ -1,0 +1,17 @@
+{
+  "name": "graph-draw-tool",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"@graph-draw/*\" dev",
+    "build": "pnpm --filter @graph-draw/web build",
+    "start": "pnpm build && pnpm --filter @graph-draw/mcp-server start",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "test:e2e": "pnpm --filter @graph-draw/web test:e2e"
+  }
+}

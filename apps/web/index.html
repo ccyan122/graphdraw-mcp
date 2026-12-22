@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230b8299' stroke-width='1.6'%3E%3Crect x='1' y='2' width='6' height='5' rx='1'/%3E%3Crect x='9' y='9' width='6' height='5' rx='1'/%3E%3Cpath d='M4 7v4.5h5'/%3E%3C/svg%3E" />
+    <title>Graph Draw</title>
+    <script>
+      // 첫 화면이 다른 테마로 깜빡이지 않도록 렌더링 전에 정한다
+      document.documentElement.dataset.theme =
+        localStorage.getItem("graph-draw:theme") ??
+        (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

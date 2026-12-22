@@ -1,0 +1,26 @@
+{
+  "name": "@graph-draw/mcp-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/server.ts",
+  "scripts": {
+    "start": "node src/main.ts --file ../../workflow.json --web ../../apps/web/dist",
+    "dev": "node src/main.ts --file ../../workflow.json --origin http://127.0.0.1:5173",
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@graph-draw/shared-schema": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "elkjs": "0.12.2",
+    "ws": "8.23.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/ws": "^8",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
