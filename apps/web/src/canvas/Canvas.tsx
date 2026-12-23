@@ -4,6 +4,7 @@ import { addNode, connect, setFlowInstance } from "../actions.ts";
 import { dispatch, setDragging, setEditing, setFlow, useStore, type TextField } from "../store.ts";
 import { GroupCard } from "./GroupCard.tsx";
 import { ArrowMarkers, ConnectionLine, LinkEdge } from "./LinkEdge.tsx";
+import { startRightPan } from "./navigate.ts";
 import { NodeCard } from "./NodeCard.tsx";
 import { dropTarget, placeOps } from "./place.ts";
 import type { FlowEdge, FlowNode } from "./toFlow.ts";
@@ -11,6 +12,7 @@ import type { FlowEdge, FlowNode } from "./toFlow.ts";
 const nodeTypes = { card: NodeCard, container: GroupCard };
 const edgeTypes = { link: LinkEdge };
 const { getState, setState } = useStore;
+const MIDDLE_BUTTON = [1];
 
 export const NODE_DRAG_TYPE = "application/x-graph-draw-node";
 
@@ -71,8 +73,9 @@ export function Canvas() {
       onEdgeDoubleClick={(_, edge) => {
         if (edge.data!.projected.members.length === 1) setEditing({ kind: "edge", id: edge.id, field: "label" });
       }}
-      onPaneClick={(e) => {
-        if (e.detail === 2) addNode("process", { x: e.clientX, y: e.clientY }); // 같은 자리의 두 번째 클릭
+      onDoubleClick={(e) => {
+        const onPane = (e.target as Element).classList.contains("react-flow__pane");
+        if (onPane) addNode("process", { x: e.clientX, y: e.clientY });
       }}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes(NODE_DRAG_TYPE)) return;
@@ -84,6 +87,13 @@ export function Canvas() {
         if (type) addNode(type as GraphNode["type"], { x: e.clientX, y: e.clientY });
       }}
       connectionMode={ConnectionMode.Loose}
+      onPointerDownCapture={startRightPan}
+      onContextMenu={(e) => {
+        // 글자를 편집할 때는 붙여넣기 메뉴가 필요하다
+        if (!(e.target as Element).closest(".editor")) e.preventDefault();
+      }}
+      selectionOnDrag
+      panOnDrag={MIDDLE_BUTTON}
       connectionLineComponent={ConnectionLine}
       zIndexMode="manual"
       elevateNodesOnSelect={false}

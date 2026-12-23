@@ -2,6 +2,7 @@ import { Cloud, CloudOff, X } from "lucide-react";
 import { useEffect } from "react";
 import { deleteSelected, openSample, saveFile } from "./actions.ts";
 import { Canvas } from "./canvas/Canvas.tsx";
+import { navigateByKey } from "./canvas/navigate.ts";
 import { Inspector } from "./panels/Inspector.tsx";
 import { Toolbar } from "./panels/Toolbar.tsx";
 import { choose } from "./socket.ts";
@@ -41,7 +42,8 @@ function onKeyDown(e: KeyboardEvent) {
     saveFile();
     return;
   }
-  if (isTyping(e.target as Element)) return;
+  // 포커스가 있는 노드의 방향키 이동은 React Flow가 이미 처리했다
+  if (isTyping(e.target as Element) || e.defaultPrevented) return;
   if (mod && key === "z") {
     e.preventDefault();
     if (e.shiftKey) redo();
@@ -55,7 +57,7 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.key === "F2") {
     const { soloId } = useStore.getState();
     if (soloId !== null) setEditing({ kind: "node", id: soloId, field: "label" });
-  }
+  } else if (navigateByKey(e)) e.preventDefault();
 }
 
 /** 캔버스는 mousedown의 기본 동작을 막아 입력창의 포커스가 풀리지 않는다. 직접 풀어 입력을 확정한다 */

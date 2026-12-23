@@ -15,6 +15,7 @@ const { getState } = useStore;
 
 /** Canvas가 준비되면 채운다. 화면 좌표 변환과 화면 맞춤에만 쓴다 */
 let flow: ReactFlowInstance<FlowNode, FlowEdge> | null = null;
+export const flowInstance = () => flow;
 export const setFlowInstance = (instance: typeof flow) => { flow = instance; };
 
 export function fitView(): void {
@@ -70,7 +71,8 @@ export function deleteSelected(cascade: boolean): void {
       .map((id): Op => ({ op: "node.delete", id, children: cascade ? "cascade" : "promote" })),
   ];
   if (ops.length > 0) dispatch(ops, []);
-  if (bundles.length > 0) notify("묶인 엣지는 그룹을 펼치거나 오른쪽 목록에서 하나씩 삭제할 수 있습니다.");
+  // 범위로 노드를 선택하면 연결된 묶음도 함께 선택되므로, 묶음만 지우려 했을 때 알린다
+  if (bundles.length > 0 && ops.length === 0) notify("묶인 엣지는 그룹을 펼치거나 오른쪽 목록에서 하나씩 삭제할 수 있습니다.");
 }
 
 export async function toggleGroup(id: string): Promise<void> {

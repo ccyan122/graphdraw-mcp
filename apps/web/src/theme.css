@@ -73,6 +73,10 @@
     --xy-attribution-background-color: transparent;
     font-family: inherit;
   }
+  .react-flow__selection { border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  /* 선택 영역이 노드를 덮으면 더블클릭 편집이 막히므로 표시하지 않는다. 선택된 노드를 끌면 함께 움직인다 */
+  .react-flow__nodesselection-rect { border: 0; background: none; pointer-events: none; }
+  .react-flow.panning, .react-flow.panning * { cursor: grabbing !important; }
   .react-flow__attribution a { color: var(--muted); }
   .grid-minor { --xy-background-pattern-color: var(--grid-minor); }
   .grid-major { --xy-background-pattern-color: var(--grid-major); }
