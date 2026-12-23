@@ -6,7 +6,7 @@
 # Classes
 #   - Definition : 그래프에 그릴 정의 (id, kind, path, line, parent, module, node)
 #   - Module     : 파일 하나 (path, name, is_package, tree, names, imports, stars)
-#   - Scope      : 호출이 일어난 위치 (source, owner, shadowed)
+#   - Scope      : 호출이 일어난 위치 (source, owner, bindings)
 #   - Project    : 정의를 모으고 호출을 해석하는 분석기
 #
 # Functions
@@ -42,6 +42,10 @@ class Definition:
     node: ast.AST
 
 
+# (상대 import인지, 점으로 이은 경로)
+Import = tuple[bool, str]
+
+
 @dataclass
 class Module:
     path: str
@@ -49,9 +53,9 @@ class Module:
     is_package: bool
     tree: ast.Module
     names: dict[str, Definition] = field(default_factory=dict)
-    # 이름마다 (상대 import인지, 점으로 이은 경로). try/except로 여러 곳에서 가져올 수 있어 목록이다
-    imports: dict[str, list[tuple[bool, str]]] = field(default_factory=lambda: defaultdict(list))
-    stars: list[tuple[bool, str]] = field(default_factory=list)
+    # try/except로 같은 이름을 여러 곳에서 가져올 수 있어 목록이다
+    imports: dict[str, list[Import]] = field(default_factory=lambda: defaultdict(list))
+    stars: list[Import] = field(default_factory=list)
 
     @property
     def package(self) -> str:
@@ -63,7 +67,8 @@ class Module:
 class Scope:
     source: str
     owner: Definition | None
-    shadowed: frozenset[str]
+    # 함수 안에서 정해진 이름과 그 import. import가 아니면 빈 목록이다
+    bindings: dict[str, list[Import]]
 
 
 class Project:
@@ -77,13 +82,17 @@ class Project:
         self.methods: dict[str, list[Definition]] = defaultdict(list)
         self.calls: dict[tuple[str, str], bool] = {}
         self.ambiguous: dict[str, int] = defaultdict(int)
+        self.orders: dict[str, list[Definition]] = {}
 
         for path in python_files(self.root):
             self._read(path)
         self.packages = {m.name for m in self.files if m.is_package}
         self.suffixes: dict[str, list[Module]] = defaultdict(list)
         for module in self.files:
-            self._collect(module, module.tree, None)
+            try:
+                self._collect(module, module.tree, None)
+            except RecursionError:
+                self._skip_deep(module)
             self._collect_imports(module)
             parts = module.name.split(".")
             for i in range(1, len(parts)):
@@ -107,6 +116,11 @@ class Project:
         if is_package or module.name not in self.modules:
             self.modules[module.name] = module
 
+    def _skip_deep(self, module: Module) -> None:
+        """중첩이 너무 깊어 일부만 읽은 파일을 한 번만 알립니다."""
+        if all(item["path"] != module.path for item in self.skipped):
+            self.skipped.append({"path": module.path, "reason": "중첩이 너무 깊어 일부 호출을 읽지 못했습니다"})
+
     def _collect(self, module: Module, node: ast.AST, parent: Definition | None) -> None:
         """함수 안쪽을 뺀 모든 정의를 등록합니다."""
         for child in ast.iter_child_nodes(node):
@@ -120,30 +134,24 @@ class Project:
                     module.names[name] = self.defs[known.id] = known
                     if parent and kind == "function":
                         self.methods[child.name].append(known)
-                if isinstance(child, ast.ClassDef) and known.kind == "class":
+                if isinstance(child, ast.ClassDef):
+                    if known.kind == "function":
+                        # 조건에 따라 함수나 클래스로 정의한 이름은 메서드까지 담을 수 있는 클래스로 본다
+                        known.kind, known.line, known.node = "class", child.lineno, child
+                        if parent:
+                            self.methods[child.name].remove(known)
                     self._collect(module, child, known)
             elif not isinstance(child, ast.expr):
                 self._collect(module, child, parent)
 
     def _collect_imports(self, module: Module) -> None:
-        """파일 안의 모든 import가 어떤 이름을 가리키는지 기록합니다."""
-        for node in ast.walk(module.tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    path = alias.name if alias.asname else alias.name.partition(".")[0]
-                    module.imports[alias.asname or path].append((False, path))
-            elif isinstance(node, ast.ImportFrom):
-                base = node.module or ""
-                if node.level:
-                    parts = module.package.split(".") if module.package else []
-                    if node.level - 1 > len(parts):
-                        continue
-                    base = ".".join(filter(None, [*parts[: len(parts) - node.level + 1], base]))
-                for alias in node.names:
-                    if alias.name == "*":
-                        module.stars.append((node.level > 0, base))
-                    else:
-                        module.imports[alias.asname or alias.name].append((node.level > 0, f"{base}.{alias.name}".strip(".")))
+        """함수 밖의 import가 어떤 이름을 가리키는지 기록합니다."""
+        for node in own_nodes(module.tree.body):
+            for name, target in imported_names(node, module):
+                if name == "*":
+                    module.stars.append(target)
+                else:
+                    module.imports[name].append(target)
 
     def _find_module(self, name: str, relative: bool, importer: Module) -> Module | None:
         """import 경로가 가리키는 저장소 안의 파일을 찾습니다."""
@@ -168,43 +176,42 @@ class Project:
         found = self.suffixes.get(name, [])
         return found[0] if len(found) == 1 else None
 
-    def _is_local_import(self, name: str, module: Module) -> bool:
+    def _is_local_import(self, targets: list[Import], module: Module) -> bool:
         """import한 이름이 저장소 안의 파일이나 그 안의 값인지 확인합니다."""
         return any(
             self._find_module(path, relative, module) or self._find_module(path.rpartition(".")[0], relative, module)
-            for relative, path in module.imports[name]
+            for relative, path in targets
         )
 
-    def _import(self, path: str, relative: bool, importer: Module, seen: frozenset) -> Definition | None:
-        """점으로 이은 import 경로가 가리키는 정의를 찾습니다."""
-        parts = path.split(".")
-        for i in range(len(parts) - 1, -1, -1):
-            module = self._find_module(".".join(parts[:i]), relative, importer)
-            if module:
-                found = self._member(module, parts[i:], seen)
+    def _import(self, targets: list[Import], rest: list[str], importer: Module, seen: set[tuple[str, str]]) -> Definition | None:
+        """import한 이름과 그 뒤에 이어지는 이름이 가리키는 정의를 찾습니다."""
+        for relative, path in targets:
+            parts = [*path.split("."), *rest]
+            for i in range(len(parts) - 1, -1, -1):
+                module = self._find_module(".".join(parts[:i]), relative, importer)
+                found = module and self._member(module, parts[i:], seen)
                 if found:
                     return found
         return None
 
-    def _member(self, module: Module, parts: list[str], seen: frozenset = frozenset()) -> Definition | None:
+    def _member(self, module: Module, parts: list[str], seen: set[tuple[str, str]]) -> Definition | None:
         """파일에서 보이는 이름을 정의, import, 별표 import 순서로 찾습니다."""
-        key = (module.path, *parts)
+        # 순환 import에서는 뒤의 경로가 계속 길어질 수 있어 첫 이름만으로 방문 여부를 판단한다
+        key = (module.path, parts[0])
         if key in seen:
             return None
-        seen = seen | {key}
+        seen.add(key)
         found = module.names.get(".".join(parts))
         if found:
             return found
-        head, rest = parts[0], parts[1:]
         owner = module.names.get(".".join(parts[:-1]))
         if owner and owner.kind == "class":
             return self._method(owner, parts[-1])
-        if head in module.names:
+        if parts[0] in module.names:
             return None
-        for relative, path in module.imports.get(head, []):
-            found = self._import(".".join([path, *rest]), relative, module, seen)
-            if found:
-                return found
+        found = self._import(module.imports.get(parts[0], []), parts[1:], module, seen)
+        if found:
+            return found
         for relative, path in module.stars:
             target = self._find_module(path, relative, module)
             found = target and self._member(target, parts, seen)
@@ -212,31 +219,42 @@ class Project:
                 return found
         return None
 
-    def _method(self, owner: Definition, name: str, skip_self: bool = False, seen: frozenset = frozenset()) -> Definition | None:
+    def _method(self, owner: Definition, name: str, after_self: bool = False) -> Definition | None:
         """클래스와 저장소 안의 부모 클래스에서 메서드를 찾습니다."""
-        if owner.id in seen:
-            return None
-        if not skip_self:
-            found = owner.module.names.get(f"{module_name(owner)}{name}")
+        for cls in self._order(owner)[after_self:]:
+            found = cls.module.names.get(f"{module_name(cls)}{name}")
             if found:
                 return found
-        for base in owner.node.bases:
-            path = dotted(base)
-            parent = path and self._member(owner.module, path)
-            if parent and parent.kind == "class":
-                found = self._method(parent, name, seen=seen | {owner.id})
-                if found:
-                    return found
         return None
+
+    def _order(self, owner: Definition) -> list[Definition]:
+        """파이썬이 메서드를 찾는 순서(C3)로 자신과 부모 클래스를 나열합니다."""
+        if owner.id in self.orders:
+            return self.orders[owner.id]
+        # 잘못된 순환 상속에서도 끝나도록 계산하는 동안에는 자신만 있는 것으로 둔다
+        self.orders[owner.id] = [owner]
+        paths = [path for path in map(dotted, owner.node.bases) if path]
+        bases = [base for path in paths if (base := self._member(owner.module, path, set())) and base.kind == "class"]
+        waiting = [list(self._order(base)) for base in bases] + [bases]
+        order = [owner]
+        while waiting := [classes for classes in waiting if classes]:
+            heads = [classes[0] for classes in waiting]
+            following = {cls.id for classes in waiting for cls in classes[1:]}
+            chosen = next((cls for cls in heads if cls.id not in following), heads[0])
+            if all(cls.id != chosen.id for cls in order):
+                order.append(chosen)
+            waiting = [[cls for cls in classes if cls.id != chosen.id] for classes in waiting]
+        self.orders[owner.id] = order
+        return order
 
     def analyze(self) -> dict:
         """모든 호출을 해석하고 출력할 결과를 만듭니다."""
         for module in self.files:
             source = f"{module.path}::<module>"
             try:
-                self._visit_children(module.tree, module, Scope(source, None, frozenset()))
+                self._visit_children(module.tree, module, Scope(source, None, {}))
             except RecursionError:
-                self.skipped.append({"path": module.path, "reason": "식이 너무 깊어 일부 호출을 읽지 못했습니다"})
+                self._skip_deep(module)
             if any(caller == source for caller, _ in self.calls):
                 self.defs[source] = Definition(source, "module", module.path, 1, None, module, module.tree)
         return {
@@ -270,7 +288,7 @@ class Project:
             return
         if isinstance(node, ast.Lambda):
             self._visit(node.args, module, scope)
-            self._visit(node.body, module, Scope(scope.source, scope.owner, scope.shadowed | argument_names(node.args)))
+            self._visit(node.body, module, Scope(scope.source, scope.owner, {**scope.bindings, **{name: [] for name in argument_names(node.args)}}))
             return
         if isinstance(node, ast.Call):
             self._record(node.func, module, scope)
@@ -281,8 +299,11 @@ class Project:
         in_function = not scope.source.endswith("::<module>")
         known = None if in_function else module.names.get(f"{module_name(scope.owner)}{node.name}")
         if isinstance(node, ast.ClassDef):
-            return Scope(scope.source, known, scope.shadowed)
-        return Scope(known.id if known else scope.source, scope.owner, scope.shadowed | local_names(node))
+            return Scope(scope.source, known, scope.bindings)
+        # 중첩 함수가 self나 cls를 다시 받으면 바깥 클래스의 것이 아니다
+        rebound = known is None and argument_names(node.args) & {"self", "cls"}
+        owner = None if rebound else scope.owner
+        return Scope(known.id if known else scope.source, owner, {**scope.bindings, **local_names(node, module)})
 
     def _record(self, func: ast.expr, module: Module, scope: Scope) -> None:
         """호출 대상을 해석해 확정, 추정, 모호 중 하나로 기록합니다."""
@@ -307,13 +328,15 @@ class Project:
     def _resolve(self, func: ast.expr, module: Module, scope: Scope) -> Definition | None:
         """이름만으로 확실히 알 수 있는 호출 대상을 찾습니다."""
         if is_super(func):
-            return self._method(scope.owner, func.attr, skip_self=True) if scope.owner else None
+            return self._method(scope.owner, func.attr, after_self=True) if scope.owner else None
         path = dotted(func)
         if path is None:
             return None
         if path[0] in ("self", "cls") and scope.owner:
             return self._method(scope.owner, path[1]) if len(path) == 2 else None
-        return None if path[0] in scope.shadowed else self._member(module, path)
+        if path[0] in scope.bindings:
+            return self._import(scope.bindings[path[0]], path[1:], module, set())
+        return self._member(module, path, set())
 
     def _is_external(self, func: ast.expr, module: Module, scope: Scope) -> bool:
         """저장소 밖의 대상을 부르는 것이 분명한지 확인합니다."""
@@ -323,7 +346,8 @@ class Project:
         while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
             node = node.func if isinstance(node, ast.Call) else node.value
         if isinstance(node, ast.Name):
-            return node.id in module.imports and node.id not in scope.shadowed and not self._is_local_import(node.id, module)
+            targets = scope.bindings.get(node.id, module.imports.get(node.id, []))
+            return bool(targets) and not self._is_local_import(targets, module)
         return isinstance(node, Literal)
 
 
@@ -365,24 +389,52 @@ def argument_names(args: ast.arguments) -> set[str]:
     return {arg.arg for arg in every if arg}
 
 
-def local_names(function: ast.AST) -> set[str]:
-    """함수 안에서 새로 정해져 바깥의 같은 이름을 가리는 이름을 모읍니다."""
-    names = argument_names(function.args)
-    shared: set[str] = set()
-    stack: list[ast.AST] = list(function.body)
+def own_nodes(body: list[ast.stmt]) -> Iterator[ast.AST]:
+    """안쪽 함수와 클래스의 내용을 뺀 모든 노드를 찾습니다."""
+    stack: list[ast.AST] = list(reversed(body))
     while stack:
         node = stack.pop()
+        yield node
+        if not isinstance(node, (*Function, ast.ClassDef)):
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+
+
+def imported_names(node: ast.AST, module: Module) -> Iterator[tuple[str, Import]]:
+    """import 문이 만드는 이름과 그 이름이 가리키는 경로를 찾습니다."""
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            path = alias.name if alias.asname else alias.name.partition(".")[0]
+            yield alias.asname or path, (False, path)
+    elif isinstance(node, ast.ImportFrom):
+        base = node.module or ""
+        if node.level:
+            parts = module.package.split(".") if module.package else []
+            if node.level - 1 > len(parts):
+                return
+            base = ".".join(filter(None, [*parts[: len(parts) - node.level + 1], base]))
+        for alias in node.names:
+            path = base if alias.name == "*" else f"{base}.{alias.name}".strip(".")
+            yield alias.asname or alias.name, (node.level > 0, path)
+
+
+def local_names(function: ast.AST, module: Module) -> dict[str, list[Import]]:
+    """함수 안에서 새로 정해져 바깥의 같은 이름을 가리는 이름을 모읍니다."""
+    names: dict[str, list[Import]] = {name: [] for name in argument_names(function.args)}
+    shared: set[str] = set()
+    for node in own_nodes(function.body):
         if isinstance(node, ast.Global):
             shared.update(node.names)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            names.add(node.id)
-        elif isinstance(node, (*Function, ast.ClassDef)):
-            names.add(node.name)
-            continue
-        elif isinstance(node, ast.ExceptHandler) and node.name:
-            names.add(node.name)
-        stack.extend(ast.iter_child_nodes(node))
-    return names - shared
+            names.setdefault(node.id, [])
+        elif isinstance(node, (*Function, ast.ClassDef, ast.ExceptHandler)) and node.name:
+            names.setdefault(node.name, [])
+        elif type(node).__name__ in ("MatchAs", "MatchStar", "MatchMapping"):
+            captured = node.rest if type(node).__name__ == "MatchMapping" else node.name
+            if captured:
+                names.setdefault(captured, [])
+        for name, target in imported_names(node, module):
+            names.setdefault(name, []).append(target)
+    return {name: targets for name, targets in names.items() if name not in shared}
 
 
 def main(root: str) -> None:

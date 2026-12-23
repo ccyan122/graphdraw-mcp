@@ -23,7 +23,7 @@ async function run(files: Record<string, string>, root = "."): Promise<Result> {
     await mkdir(dirname(join(dir, path)), { recursive: true });
     await writeFile(join(dir, path), text);
   }
-  const { stdout, stderr } = await promisify(execFile)("python", ["-I", script, join(dir, root)]);
+  const { stdout, stderr } = await promisify(execFile)("python", ["-I", script, join(dir, root)], { timeout: 4_000 });
   expect(stderr).toBe("");
   return JSON.parse(stdout);
 }
@@ -155,4 +155,59 @@ test("내장 타입에도 있는 메서드는 후보가 하나여도 추정하�
   const result = await run({ "a.py": "class Header:\n    def append(self): pass\n    def fold(self): pass\ndef run(x):\n    x.append(1)\n    x.fold()\n" });
   expect(edges(result)).toEqual(["a.py::run -> a.py::Header.fold?"]);
   expect(result.ambiguous).toEqual({ "a.py::Header.append": 1 });
+});
+
+test("하위 모듈과 같은 이름으로 내보낸 값이 있어도 나머지 호출을 잃지 않는다", async () => {
+  const result = await run({
+    "pkg/__init__.py": "from .app import app\n", "pkg/app.py": "app = Flask(__name__)\n",
+    "pkg/views.py": "from pkg import app\ndef helper(): pass\n@app.route('/')\ndef index(): return helper()\ndef other(): index()\n",
+  });
+  expect(edges(result)).toEqual(["pkg/views.py::index -> pkg/views.py::helper", "pkg/views.py::other -> pkg/views.py::index"]);
+  expect(result.skipped).toEqual([]);
+});
+
+test("함수 안의 import는 그 함수에서만, 바깥의 같은 이름보다 먼저 쓰인다", async () => {
+  expect(edges(await run({
+    "a.py": "def main(): pass\n", "b.py": "def main(): pass\ndef run(): pass\n",
+    "cli.py": "def load(): pass\ndef cmd_a():\n    from a import main\n    main()\ndef cmd_b():\n    from b import main\n    main()\ndef run():\n    from b import run\n    run()\ndef other():\n    from json import load\n    load()\n",
+  }))).toEqual(["cli.py::cmd_a -> a.py::main", "cli.py::cmd_b -> b.py::main", "cli.py::run -> b.py::run"]);
+});
+
+test("match로 받은 이름도 지역 변수다", async () => {
+  expect(edges(await run({ "a.py": "def run(): pass\ndef one(x):\n    match x:\n        case {'f': run}: run()\ndef two(x):\n    match x:\n        case [*run]: run()\ndef three(x):\n    match x:\n        case {**run}: run()\n" }))).toEqual([]);
+});
+
+test("같은 이름의 함수와 클래스가 있으면 클래스로 합친다", async () => {
+  const result = await run({ "a.py": "import sys\nif sys.argv:\n    def Timer(n): return None\nelse:\n    class Timer:\n        def start(self): self.reset()\n        def reset(self): pass\n" });
+  expect(result.defs.map((d) => [d.id, d.kind])).toEqual([["a.py::Timer", "class"], ["a.py::Timer.start", "function"], ["a.py::Timer.reset", "function"]]);
+  expect(edges(result)).toEqual(["a.py::Timer.start -> a.py::Timer.reset"]);
+});
+
+test("서로를 별표로 import하는 파일이 많아도 바로 끝난다", async () => {
+  const names = Array.from({ length: 14 }, (_, i) => `m${i}`);
+  const files = Object.fromEntries(names.map((name) => [`${name}.py`, `${names.filter((n) => n !== name).map((n) => `from ${n} import *\n`).join("")}print(1)\n`]));
+  expect(edges(await run(files))).toEqual([]);
+});
+
+test("다중 상속은 파이썬의 탐색 순서를 따른다", async () => {
+  expect(edges(await run({ "a.py": "class Base:\n    def run(self): pass\nclass B(Base): pass\nclass C(Base):\n    def run(self): pass\nclass A(B, C):\n    def go(self): self.run()\n    def up(self): super().run()\n" })))
+    .toEqual(["a.py::A.go -> a.py::C.run", "a.py::A.up -> a.py::C.run"]);
+});
+
+test("중첩 함수가 다시 받은 self와 cls는 바깥 클래스가 아니다", async () => {
+  expect(edges(await run({ "a.py": "class Registry:\n    def setup(self): pass\n    def setup2(self): pass\n    def register(self):\n        def deco(cls): cls.setup()\n        def inner(): self.setup2()\n        return deco\nclass Other:\n    def setup(self): pass\n" })))
+    .toEqual(["a.py::Registry.register -> a.py::Registry.setup2"]);
+});
+
+test("너무 깊은 파일은 알리고 나머지를 계속 분석한다", async () => {
+  const result = await run({
+    "deep.py": `x = 1\nif x == 0: pass\n${Array.from({ length: 1500 }, (_, i) => `elif x == ${i}: pass\n`).join("")}`,
+    "ok.py": "def f(): pass\ndef g(): f()\n",
+  });
+  expect(edges(result)).toEqual(["ok.py::g -> ok.py::f"]);
+  expect(result.skipped.map((s) => s.path)).toEqual(["deep.py"]);
+});
+
+test("함수 안의 클래스에 같은 이름의 메서드가 있어도 바깥 함수로 연결한다", async () => {
+  expect(edges(await run({ "a.py": "def load(): pass\ndef run():\n    class Local:\n        def load(self): pass\n    load()\n" }))).toEqual(["a.py::run -> a.py::load"]);
 });
