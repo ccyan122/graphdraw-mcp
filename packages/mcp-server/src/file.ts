@@ -46,15 +46,7 @@ export class WorkflowFile {
       await copyFile(this.path, copy);
       console.warn(`파일이 외부에서 수정되어 사본을 남겼습니다: ${copy}`);
     }
-    const temporary = `${this.path}.tmp`;
-    const handle = await open(temporary, "w");
-    try {
-      await handle.writeFile(JSON.stringify(doc, null, 2));
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await replace(temporary, this.path);
+    await writeAtomic(this.path, JSON.stringify(doc, null, 2));
     this.#stamp = await this.#readStamp();
   }
 
@@ -67,6 +59,19 @@ export class WorkflowFile {
       throw error;
     }
   }
+}
+
+/** 임시 파일에 다 쓴 뒤 교체한다 */
+export async function writeAtomic(path: string, text: string): Promise<void> {
+  const temporary = `${path}.tmp`;
+  const handle = await open(temporary, "w");
+  try {
+    await handle.writeFile(text);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await replace(temporary, path);
 }
 
 /** Windows에서는 백신이나 편집기가 파일을 잠깐 잡고 있으면 교체가 실패하므로 몇 번 다시 시도한다 */

@@ -73,7 +73,7 @@
  Claude Code ──HTTP /mcp──┐
                           ▼
                  ┌─────────────────────────────┐
-                 │ 허브 (packages/mcp-server)  │      workflow.json
+                 │ 허브 (packages/mcp-server)  │      .graph-draw/
                  │  tx 큐 → 리듀서 → 저장 ─────┼────▶ (원자적 교체)
                  │        └→ WS 브로드캐스트   │
                  └──────────────▲──────────────┘
@@ -84,10 +84,12 @@
                  └─────────────────────────────┘
 ```
 
-- 개발 중에는 `pnpm dev`가 허브(4517)와 Vite(5173)를 함께 띄운다. 문서는 루트의 `workflow.json`에 저장되고, 하나가 종료되면 나머지도 종료된다.
+- 개발 중에는 `pnpm dev`가 허브(4517)와 Vite(5173)를 함께 띄운다. 문서는 루트의 `.graph-draw/`에 저장되고, 하나가 종료되면 나머지도 종료된다.
 - 허브는 `127.0.0.1:4517`에만 바인딩한다. `/mcp`(Streamable HTTP, stateless), `/ws`, 빌드된 웹 정적 파일을 함께 제공한다.
 - 웹 에디터가 닫혀 있어도 MCP는 정상 동작한다. 레이아웃 계산에 DOM이 필요 없도록 노드 크기를 문서에 저장한다.
-- 허브 하나는 워크플로우 파일 하나를 담당한다. 지정된 MCP 도구들에 문서 ID 인자가 없는 것과 맞는다.
+- 허브 하나는 문서 폴더 하나를 담당한다. `<tabId>.json`이 문서 하나이고, `opened-tabs-id.data`에 `{ active, opened }`를 저장한다. 탭을 닫으면 목록에서만 빠지고 파일은 남는다.
+- 활성 탭은 허브에 하나만 있고 모든 브라우저 창이 함께 따라간다. 창마다 다르면 MCP 도구의 기본 대상이 모호해지기 때문이다.
+- `tabId`는 문서의 `id`와 다르다. JSON을 열면(`doc.replace`) 문서 `id`가 바뀌지만 탭과 파일 이름은 그대로다.
 - 브라우저의 다른 사이트가 로컬 허브에 접근하지 못하도록 `/ws`와 `/mcp`에서 `Host`와 `Origin`을 허용 목록으로 검사한다. `Origin`이 없는 요청(CLI)은 허용한다.
 
 ### 2.1 디렉토리 구조
@@ -124,7 +126,7 @@ graph-draw-tool/
 │        │  ├─ GroupCard.tsx
 │        │  ├─ LinkEdge.tsx
 │        │  └─ TextEditor.tsx    # 인라인 편집
-│        └─ panels/              # Toolbar, Inspector
+│        └─ panels/              # Toolbar, Inspector, Tabs(사이드바와 탭 막대)
 └─ packages/
    ├─ shared-schema/             # 순수 TypeScript. DOM/Node API 사용 금지
    │  └─ src/
@@ -139,7 +141,8 @@ graph-draw-tool/
       └─ src/
          ├─ main.ts              # CLI 인자, 시작과 종료
          ├─ server.ts            # HTTP 서버, Host/Origin 검사
-         ├─ hub.ts               # tx 큐, 리비전, 중복 tx 판별, 브로드캐스트
+         ├─ workspace.ts         # 문서 폴더, 열린 탭과 활성 탭, 예전 파일 복사
+         ├─ hub.ts               # 탭 하나의 tx 큐, 리비전, 중복 tx 판별, 브로드캐스트
          ├─ file.ts              # 원자적 저장, 외부 수정 감지
          ├─ ws.ts
          ├─ arrange.ts           # 좌표 없는 노드의 자리, 그룹 확대, 이웃 밀어내기
@@ -354,7 +357,7 @@ import { z } from "zod";
 import { Op } from "./ops.ts";
 import { Id, Workflow } from "./schema.ts";
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 /** 대량 삭제의 역방향 tx도 담을 수 있는 크기 */
 export const Ops = z.array(Op).min(1).max(20_000);
 const Origin = z.strictObject({ kind: z.enum(["web", "mcp"]), clientId: Id });
@@ -365,15 +368,27 @@ export const ErrorCode = z.enum([
   "TYPE_MISMATCH", "LIMIT_EXCEEDED", "REVISION_CONFLICT", "INVALID_MESSAGE", "PERSIST_FAILED",
 ]);
 
+/** docId는 탭의 파일이 다른 문서로 바뀌었는지 알아내는 데 쓴다 */
+const Tab = z.strictObject({ tabId: Id, docId: Id, title: z.string(), opened: z.boolean() });
+export const Tabs = z.strictObject({ active: Id, items: z.array(Tab) });
+
 export const ClientMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("hello"), protocol: z.literal(PROTOCOL), clientId: Id }),
-  z.strictObject({ t: z.literal("tx"), txId: Id, label: z.string().max(200), ops: Ops }),
+  z.strictObject({ t: z.literal("tx"), tabId: Id, txId: Id, label: z.string().max(200), ops: Ops }),
+  /** doc을 생략하면 빈 문서 */
+  z.strictObject({ t: z.literal("tab.create"), doc: Workflow.optional() }),
+  z.strictObject({ t: z.literal("tab.goto"), tabId: Id }),
+  z.strictObject({ t: z.literal("tab.close"), tabId: Id }),
 ]);
 
 export const ServerMessage = z.discriminatedUnion("t", [
-  z.strictObject({ t: z.literal("welcome"), protocol: z.literal(PROTOCOL), doc: Workflow }),
+  /** hello의 답. 활성 탭이 바뀌었을 때도 온다 */
+  z.strictObject({ t: z.literal("welcome"), protocol: z.literal(PROTOCOL), tabId: Id, doc: Workflow, tabs: Tabs }),
+  z.strictObject({ t: z.literal("tabs"), tabs: Tabs }),
+  /** 탭을 만들거나 바꾸거나 닫지 못했다 */
+  z.strictObject({ t: z.literal("failed"), message: z.string() }),
   z.strictObject({
-    t: z.literal("applied"), txId: Id, revision: Revision, updatedAt: z.iso.datetime(),
+    t: z.literal("applied"), tabId: Id, txId: Id, revision: Revision, updatedAt: z.iso.datetime(),
     origin: Origin, label: z.string().max(200), ops: Ops,
   }),
   z.strictObject({
@@ -381,6 +396,8 @@ export const ServerMessage = z.discriminatedUnion("t", [
     message: z.string(), opIndex: z.number().int().nullable(),
   }),
 ]);
+export type Tabs = z.infer<typeof Tabs>;
+export type ErrorCode = z.infer<typeof ErrorCode>;
 export type ClientMessage = z.infer<typeof ClientMessage>;
 export type ServerMessage = z.infer<typeof ServerMessage>;
 ```
@@ -599,7 +616,9 @@ Claude가 오래된 상태를 보고 덮어쓰는 일을 막고 싶을 때를 �
 - **localStorage:** `confirmed`와 `pending`을 디바운스 저장한다. 허브와 연결된 적이 없으면 문서만 저장한다. 허브 없이도 웹 에디터는 열리고 편집된다.
 - **재접속:** `welcome`의 문서를 `confirmed`로 삼고 `pending`을 다시 보낸다. ID를 클라이언트가 만들기 때문에 이미 반영된 추가와 삭제는 거부될 뿐 중복되지 않는다.
 - **오프라인 변경 일부가 거부되면** 재접속 직전 문서를 백업으로 남기고 JSON 다운로드를 제공한다.
-- **허브의 문서 ID가 로컬과 다르면** 자동으로 합치지 않는다. 허브 문서를 열지, 로컬 문서로 교체할지 묻는다. 로컬에 잃을 변경이 없으면 허브 문서를 열고, 허브 문서가 한 번도 편집되지 않은 빈 문서면 로컬 문서를 올린다.
+- **탭 전환:** 활성 탭이 바뀌면 허브가 모든 창에 `welcome`을 보낸다. 웹은 입력 중이던 내용을 보던 탭에 확정한 뒤 옮겨 간다. 실행 취소 목록은 창을 닫을 때까지 탭마다 따로 유지한다. 연결이 끊긴 동안에는 보던 탭만 편집할 수 있다.
+- **끊긴 동안 활성 탭이 바뀌었으면** `pending`을 원래 탭으로 보내고 활성 탭을 연다. 단순화: 보낸 직후 답을 받기 전에 다시 끊기면 그 변경은 다시 보내지 않는다.
+- **로컬 문서가 허브의 어느 탭에도 없으면** 허브 문서를 열지(로컬은 백업), 로컬 문서를 새 탭으로 열지 묻는다. 로컬에 잃을 변경이 없으면 허브 문서를 열고, 허브 문서가 한 번도 편집되지 않은 빈 문서면 로컬 문서를 올린다.
 - **여러 탭:** Web Locks로 한 탭만 localStorage에 기록한다. 그 탭이 닫히면 다른 탭이 권한과 보내지 못한 변경을 넘겨받는다. 단순화: 나머지 탭도 연결이 끊긴 동안 편집할 수 있고, 저장되지 않은 채 닫으려 하면 브라우저가 경고한다. 경고를 무시하고 닫으면 그 변경은 사라진다.
 
 ## 7. MCP 도구
@@ -608,6 +627,10 @@ Claude가 오래된 상태를 보고 덮어쓰는 일을 막고 싶을 때를 �
 
 | 도구 | 입력 | 결과와 규칙 |
 |---|---|---|
+| `list_tabs` | 없음 | 활성 탭과 모든 문서의 `tabId`, 제목, 리비전, 열림 여부 |
+| `create_tab` | `title?` | 빈 문서를 만들어 활성화하고 `tabId`를 돌려준다 |
+| `goto_tab` | `tabId` | 활성 탭을 바꾼다. 닫힌 문서면 다시 연다 |
+| `close_tab` | `tabId?` | 파일은 남긴다. 마지막 탭이면 빈 탭을 만든다. 결과는 `list_tabs`와 같다 |
 | `get_graph` | `includePositions?` | 리비전, 노드, 엣지. 기본은 좌표를 빼서 토큰을 아낀다 |
 | `add_node` | `nodes: [{ id?, type, label, subtext?, tags?, category?, parentId?, position? }]` (1~200개) | 생성된 ID 목록. 좌표가 없으면 겹치지 않는 자리에 둔다 |
 | `update_node` | `id`, 변경할 필드, `parentId?`, `position?` | 부모만 바꾸면 새 부모 안의 빈자리에 둔다 |
@@ -619,6 +642,7 @@ Claude가 오래된 상태를 보고 덮어쓰는 일을 막고 싶을 때를 �
 | `apply_auto_layout` | `groupId?`, `direction?` | 전체 또는 특정 그룹 내부만 정렬 |
 | `export_workflow_json` | 없음 | 검증된 Workflow JSON 전문. 임의 경로에 쓰지 않는다 |
 
+- `get_graph` 이하 모든 도구는 `tabId?`를 받는다. 생략하면 호출 시점의 활성 탭이다. 사용자가 도중에 탭을 바꿀 수 있으므로 `export_workflow_json`을 뺀 모든 응답에 `tabId`를 넣고, 이어지는 호출에 지정하도록 안내한다. 닫힌 탭은 거부한다.
 - 도구의 읽기, 배치 계산, 적용은 허브의 tx 큐 안에서 한 번에 처리한다. 계산하는 동안 문서가 바뀌지 않으므로 허브에는 재계산이 필요 없다. 재계산은 큐 밖에서 계산하는 웹에만 적용된다.
 - 알 수 없는 인자는 무시하지 않고 오류로 알린다.
 - 모든 쓰기 도구는 `expectedRevision?`을 받고 새 `revision`을 돌려준다. 호출 하나가 tx 하나다.
@@ -641,7 +665,7 @@ Claude가 오래된 상태를 보고 덮어쓰는 일을 막고 싶을 때를 �
   - 확장은 화면에만 적용되는 상태다. 문서의 `size`를 바꾸지 않으므로 동기화, Undo, 정렬에 영향이 없다.
   - 확장된 노드는 다른 노드 위에 떠서 표시되며 주변 노드를 밀지 않는다. 엣지는 원래 크기의 경계에 그대로 붙어 있다.
   - 넘치지 않는 노드는 클릭해도 크기가 변하지 않는다. 여러 노드를 선택했을 때는 확장하지 않는다.
-- **화면 구성:** 전체 캔버스 위에 하단 중앙 플로팅 툴바, 선택했을 때만 나타나는 우측 인스펙터. 상시 사이드바는 두지 않는다.
+- **화면 구성:** 전체 캔버스 위에 하단 중앙 플로팅 툴바, 선택했을 때만 나타나는 우측 인스펙터. 왼쪽 사이드바에는 폴더의 모든 그래프를, 위쪽 탭 막대에는 열린 것만 표시한다. 허브와 연결된 적이 없으면 둘 다 나타나지 않는다.
 - **타이포그래피:** JetBrains Mono. 라벨 13px/600, 서브텍스트 11px/400, 태그 10px/500.
 - **테마:** 최초 실행 시 OS 설정을 따르고 이후 사용자의 선택을 `localStorage`에 저장한다.
 - **편집:** 더블클릭하면 제자리에서 편집한다. Enter 확정, Shift+Enter 줄바꿈, Esc 취소, Tab으로 라벨 → 서브텍스트 → 태그 이동. 한글 조합 중의 Enter는 확정으로 처리하지 않는다.
@@ -709,14 +733,14 @@ MCP 도구, MCP 변경 알림과 되돌리기, 허브의 빌드된 웹 제공, �
 
 ### 초기 버전에서 제외
 
-DB, 로그인, 원격 협업, 다중 문서 목록, 다른 사용자의 커서 표시, PNG/SVG 내보내기, 모바일 전용 UI, 엣지 꺾임점 수동 편집, 임의 색상 지정.
+DB, 로그인, 원격 협업, 다른 사용자의 커서 표시, PNG/SVG 내보내기, 모바일 전용 UI, 엣지 꺾임점 수동 편집, 임의 색상 지정.
 
 ## 10. 확정된 결정
 
 | # | 항목 | 결정 |
 |---|---|---|
 | Q1 | Claude Code 연결 | HTTP. `pnpm dev` 한 번으로 허브와 웹을 함께 실행 |
-| Q2 | 엣지 도구 | `update_edge`, `delete_edge` 추가 (총 10개) |
+| Q2 | 엣지 도구 | `update_edge`, `delete_edge` 추가 (탭 도구 4개를 더해 총 14개) |
 | Q3 | 펼칠 때의 겹침 | 그룹 내부를 보존하고 `sporeOverlap`으로 형제를 밀어냄 |
 | Q4 | React Flow | v13. 설치된 타입 정의를 확인하고 작성 |
 | Q5 | 넘치는 텍스트와 태그 | 말줄임 후 클릭하면 확장(§8) |

@@ -4,12 +4,14 @@ import { deleteSelected, openSample, saveFile } from "./actions.ts";
 import { Canvas } from "./canvas/Canvas.tsx";
 import { navigateByKey } from "./canvas/navigate.ts";
 import { Inspector } from "./panels/Inspector.tsx";
+import { Sidebar, TabBar } from "./panels/Tabs.tsx";
 import { Toolbar } from "./panels/Toolbar.tsx";
 import { choose } from "./socket.ts";
 import { useDraft } from "./useDraft.ts";
 import { dispatch, redo, setEditing, undo, useStore } from "./store.ts";
 
 export function App() {
+  const canvasKey = useStore((s) => s.canvasKey);
   useEffect(() => {
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", blurOnOutsideClick, true);
@@ -19,14 +21,20 @@ export function App() {
     };
   }, []);
   return (
-    <main className="fixed inset-0">
-      <Canvas />
-      <Title />
-      <EmptyHint />
-      <Toolbar />
-      <Inspector />
-      <ChooseDocument />
-      <Toast />
+    <main className="fixed inset-0 flex">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TabBar />
+        <div className="relative min-h-0 flex-1">
+          <Canvas key={canvasKey} />
+          <Title key={`title-${canvasKey}`} />
+          <EmptyHint />
+          <Toolbar />
+          <Inspector key={`inspector-${canvasKey}`} />
+          <ChooseDocument />
+          <Toast />
+        </div>
+      </div>
     </main>
   );
 }
@@ -99,9 +107,9 @@ function ChooseDocument() {
   if (!asking) return null;
   return (
     <section role="alertdialog" aria-label="문서 선택" className="panel absolute top-4 left-1/2 flex w-96 -translate-x-1/2 flex-col gap-3 p-4 text-[12px]">
-      <p>허브에 연결했지만 이 브라우저에서 편집하던 "{title}"와(과) 다른 문서가 열려 있습니다. 어느 문서로 계속할까요?</p>
+      <p>허브에 연결했지만 이 브라우저에서 편집하던 "{title}"이(가) 없습니다. 어떻게 할까요?</p>
       <button type="button" className="button" onClick={() => choose("hub")}>허브 문서 열기 (이 문서는 백업)</button>
-      <button type="button" className="button" onClick={() => choose("local")}>이 문서로 허브 문서 바꾸기</button>
+      <button type="button" className="button" onClick={() => choose("local")}>이 문서를 새 탭으로 열기</button>
     </section>
   );
 }

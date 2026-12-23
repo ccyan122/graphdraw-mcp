@@ -24,21 +24,23 @@ export class Refusal extends Error {
 
 const REMEMBERED = 1000;
 
-/** 문서의 유일한 기준. 모든 변경을 하나씩 순서대로 처리한다 */
+/** 탭 하나의 문서를 담당하는 유일한 기준. 모든 변경을 하나씩 순서대로 처리한다 */
 export class Hub {
+  readonly tabId: string;
   readonly #file: WorkflowFile;
   readonly #listeners = new Set<(message: Applied) => void>();
   readonly #recent = new Map<string, Applied>();
   #doc: Workflow;
   #queue: Promise<unknown> = Promise.resolve();
 
-  private constructor(file: WorkflowFile, doc: Workflow) {
+  private constructor(tabId: string, file: WorkflowFile, doc: Workflow) {
+    this.tabId = tabId;
     this.#file = file;
     this.#doc = doc;
   }
 
-  static async open(file: WorkflowFile): Promise<Hub> {
-    return new Hub(file, await file.load());
+  static async open(tabId: string, file: WorkflowFile): Promise<Hub> {
+    return new Hub(tabId, file, await file.load());
   }
 
   get doc(): Workflow {
@@ -104,7 +106,7 @@ export class Hub {
       return reject("PERSIST_FAILED", (error as Error).message, null);
     }
     this.#doc = doc;
-    const message: Applied = { t: "applied", txId, revision, updatedAt, origin, label, ops };
+    const message: Applied = { t: "applied", tabId: this.tabId, txId, revision, updatedAt, origin, label, ops };
     this.#recent.set(txId, message);
     if (this.#recent.size > REMEMBERED) this.#recent.delete(this.#recent.keys().next().value!);
     for (const listener of this.#listeners) listener(message);

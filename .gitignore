@@ -3,5 +3,6 @@ node_modules/
 dist/
 .output/
 *.log
+/.graph-draw/
 /workflow.json*
 /workflow.conflict-*

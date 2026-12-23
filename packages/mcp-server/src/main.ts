@@ -4,17 +4,17 @@ import { startServer } from "./server.ts";
 
 const { values } = parseArgs({
   options: {
-    file: { type: "string", default: "workflow.json" },
+    dir: { type: "string", default: ".graph-draw" },
     port: { type: "string", default: "4517" },
     web: { type: "string" },
     origin: { type: "string", multiple: true, default: [] },
   },
 });
-const file = resolve(values.file);
+const dir = resolve(values.dir);
 
 try {
-  const server = await startServer({ file, port: Number(values.port), origins: values.origin, web: values.web });
-  console.log(`허브: http://127.0.0.1:${server.port}  파일: ${file}`);
+  const server = await startServer({ dir, port: Number(values.port), origins: values.origin, web: values.web });
+  console.log(`허브: http://127.0.0.1:${server.port}  폴더: ${dir}`);
   if (values.web !== undefined) console.log(`브라우저에서 http://127.0.0.1:${server.port} 을(를) 여세요.`);
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => void server.close().then(() => process.exit(0)));

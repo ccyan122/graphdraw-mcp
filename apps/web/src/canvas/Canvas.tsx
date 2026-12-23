@@ -34,6 +34,7 @@ function onDrag(node: FlowNode, nodes: FlowNode[]) {
 }
 
 function onDragStop(nodes: FlowNode[]) {
+  if (getState().dragging.size === 0) return; // 끄는 동안 탭이 바뀌었다
   setDragging([]);
   dispatch(placeOps(getState().doc, nodes.map(({ id, position }) => ({ id, position }))));
 }
@@ -86,7 +87,6 @@ export function Canvas() {
         const type = e.dataTransfer.getData(NODE_DRAG_TYPE);
         if (type) addNode(type as GraphNode["type"], { x: e.clientX, y: e.clientY });
       }}
-      connectionMode={ConnectionMode.Loose}
       onPointerDownCapture={startRightPan}
       onContextMenu={(e) => {
         // 글자를 편집할 때는 붙여넣기 메뉴가 필요하다
@@ -94,6 +94,7 @@ export function Canvas() {
       }}
       selectionOnDrag
       panOnDrag={MIDDLE_BUTTON}
+      connectionMode={ConnectionMode.Loose}
       connectionLineComponent={ConnectionLine}
       zIndexMode="manual"
       elevateNodesOnSelect={false}

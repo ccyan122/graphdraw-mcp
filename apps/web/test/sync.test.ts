@@ -3,21 +3,22 @@ import {
   applyTx, createEdge, createNode, createWorkflow, newId, PROTOCOL, settledOps, Workflow,
   type GraphNode, type Op, type ServerMessage,
 } from "@graph-draw/shared-schema";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
-import { onApplied, onRejected, onWelcome, type Replica, type Tx } from "../src/replica.ts";
+import { onApplied, onRejected, onWelcome, isElsewhere, type Replica, type Tx } from "../src/replica.ts";
 
 let dir: string;
 let file: string;
 let server: HubServer;
 const clients: Client[] = [];
-const start = async (port = 0) => { server = await startServer({ file, port }); };
+const start = async (port = 0) => { server = await startServer({ dir, port }); };
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "sync-"));
-  file = join(dir, "workflow.json");
+  file = join(dir, "main.json");
+  await writeFile(file, JSON.stringify(createWorkflow()));
   await start();
 });
 afterEach(async () => {
@@ -28,7 +29,7 @@ afterEach(async () => {
 
 /** socket.ts와 같은 규칙을 따르는, 화면 없는 클라이언트 */
 class Client {
-  replica: Replica = { base: null, pending: [], doc: createWorkflow() };
+  replica: Replica = { tabId: null, base: null, pending: [], doc: createWorkflow() };
   socket: WebSocket | null = null;
   online = false;
   rejected: string[] = [];
@@ -47,7 +48,7 @@ class Client {
     this.online = false;
   }
   hello() { this.socket!.send(JSON.stringify({ t: "hello", protocol: PROTOCOL, clientId: "c" })); }
-  send(tx: Tx) { this.socket!.send(JSON.stringify({ t: "tx", ...tx })); }
+  send(tx: Tx) { this.socket!.send(JSON.stringify({ t: "tx", tabId: this.replica.tabId, ...tx })); }
   edit(...ops: Op[]): boolean {
     const result = applyTx(this.replica.doc, ops);
     if (!result.ok) return false;
@@ -58,7 +59,7 @@ class Client {
   }
   receive(m: ServerMessage) {
     if (m.t === "welcome") {
-      const next = onWelcome(this.replica, m.doc, null);
+      const next = onWelcome(this.replica, m);
       if (next === "choose") throw new Error("choose");
       this.replica = next;
       this.online = true;
@@ -66,7 +67,7 @@ class Client {
     } else if (m.t === "rejected") {
       this.rejected.push(m.code);
       this.replica = onRejected(this.replica, m.txId);
-    } else {
+    } else if (m.t === "applied") {
       const next = onApplied(this.replica, m);
       if (!next) throw new Error("변경을 놓침");
       this.replica = next;
@@ -79,14 +80,14 @@ async function converged() {
   await vi.waitFor(() => {
     for (const c of clients) {
       expect(c.replica.pending).toHaveLength(0);
-      expect(c.replica.doc.revision).toBe(server.hub.doc.revision);
+      expect(c.replica.doc.revision).toBe(server.workspace.hub().doc.revision);
     }
   }, { timeout: 5000, interval: 10 });
   const stored = Workflow.parse(JSON.parse(await readFile(file, "utf8")));
-  expect(stored).toEqual(server.hub.doc);
+  expect(stored).toEqual(server.workspace.hub().doc);
   for (const c of clients) {
-    expect(c.replica.doc).toEqual(server.hub.doc);
-    expect(c.replica.base).toEqual(server.hub.doc);
+    expect(c.replica.doc).toEqual(server.workspace.hub().doc);
+    expect(c.replica.base).toEqual(server.workspace.hub().doc);
   }
 }
 
@@ -133,7 +134,7 @@ test("세 클라이언트가 동시에 무작위로 편집하고 연결이 끊�
   for (const c of group) if (!c.online) await c.connect();
   await converged();
   for (const c of group) conflicts += c.rejected.length;
-  expect(server.hub.doc.revision).toBeGreaterThan(300);
+  expect(server.workspace.hub().doc.revision).toBeGreaterThan(300);
   expect(conflicts).toBeGreaterThan(0); // 충돌이 실제로 일어난 시험이어야 의미가 있다
 });
 
@@ -145,7 +146,7 @@ test("같은 노드의 다른 필드는 둘 다 반영되고, 같은 필드는 �
   expect(a.node("n")).toMatchObject({ label: "A", category: "data" });
 
   const order: string[] = [];
-  server.hub.subscribe(({ ops: [op] }) => { if (op?.op === "node.update") order.push(op.patch.label!); });
+  server.workspace.hub().subscribe(({ ops: [op] }) => { if (op?.op === "node.update") order.push(op.patch.label!); });
   a.edit({ op: "node.update", id: "n", patch: { label: "첫째" } });
   b.edit({ op: "node.update", id: "n", patch: { label: "둘째" } });
   await converged();
@@ -158,7 +159,7 @@ test("삭제가 수정보다 우선한다", async () => {
   b.disconnect();
   b.edit({ op: "node.update", id: "n", patch: { label: "늦은 수정" } });
   a.edit({ op: "node.delete", id: "n", children: "promote" });
-  await vi.waitFor(() => expect(server.hub.doc.nodes).toEqual([]));
+  await vi.waitFor(() => expect(server.workspace.hub().doc.nodes).toEqual([]));
   await b.connect();
   await converged();
   expect(b.rejected).toEqual(["NOT_FOUND"]);
@@ -169,7 +170,7 @@ test("서로를 자기 안에 넣는 동시 이동은 나중 것이 거부된다
   b.disconnect();
   a.edit({ op: "node.place", id: "g", parentId: "h", position: { x: 24, y: 64 } });
   b.edit({ op: "node.place", id: "h", parentId: "g", position: { x: 24, y: 64 } });
-  await vi.waitFor(() => expect(server.hub.doc.nodes[0]!.parentId).toBe("h"));
+  await vi.waitFor(() => expect(server.workspace.hub().doc.nodes[0]!.parentId).toBe("h"));
   await b.connect();
   await converged();
   expect(b.rejected).toEqual(["CYCLE"]);
@@ -181,7 +182,7 @@ test("그룹이 바뀐 노드에는 이전 부모 기준의 정렬 결과를 적
   b.disconnect();
   b.edit({ op: "layout.apply", entries: ["n", "m"].map((id) => ({ id, parentId: null, position: { x: 500, y: 500 } })) });
   a.edit({ op: "node.place", id: "n", parentId: "g", position: { x: 30, y: 70 } });
-  await vi.waitFor(() => expect(server.hub.doc.nodes[1]!.parentId).toBe("g"));
+  await vi.waitFor(() => expect(server.workspace.hub().doc.nodes[1]!.parentId).toBe("g"));
   await b.connect();
   await converged();
   expect(a.node("n")).toMatchObject({ parentId: "g", position: { x: 30, y: 70 } });
@@ -226,23 +227,32 @@ test("허브를 다시 시작해도 끊긴 동안의 변경이 반영된다", as
   expect(a.node("n")!.label).toBe("오프라인");
 });
 
-test("다른 문서를 만나면 잃을 내용이 있을 때만 묻는다", () => {
+test("허브에 없는 문서를 만나면 잃을 내용이 있을 때만 묻는다", () => {
   const nodes = [make("n")];
   const local = createWorkflow({ nodes });
   const hub = createWorkflow({ nodes: [make("h")], revision: 5 });
-  const unlinked: Replica = { base: null, pending: [], doc: local };
+  const welcome = (doc: Workflow, ...others: { tabId: string; docId: string }[]) => ({
+    t: "welcome" as const, protocol: PROTOCOL, tabId: "main", doc,
+    tabs: { active: "main", items: [{ tabId: "main", docId: doc.id }, ...others].map((tab) => ({ ...tab, title: "", opened: true })) },
+  }) satisfies ServerMessage;
+  const unlinked: Replica = { tabId: null, base: null, pending: [], doc: local };
   const pending = [{ txId: "t", label: "", ops: [{ op: "doc.update" as const, patch: { title: "x" } }] }];
+  const linked: Replica = { tabId: "other", base: local, pending, doc: local };
 
-  expect(onWelcome(unlinked, hub, null)).toBe("choose");
-  expect(onWelcome({ base: local, pending, doc: local }, hub, null)).toBe("choose");
-  expect(onWelcome({ base: local, pending: [], doc: local }, hub, null)).toMatchObject({ doc: hub, pending: [] });
-  expect(onWelcome({ ...unlinked, doc: createWorkflow() }, hub, null)).toMatchObject({ doc: hub });
-  expect(onWelcome(unlinked, hub, "hub")).toMatchObject({ doc: hub, pending: [] });
-  for (const result of [onWelcome(unlinked, hub, "local"), onWelcome(unlinked, createWorkflow(), null)]) {
-    if (result === "choose") throw new Error();
-    expect(result.pending).toHaveLength(1);
-    expect(result.doc).toMatchObject({ id: local.id, nodes });
-  }
+  expect(onWelcome(unlinked, welcome(hub))).toBe("choose");
+  expect(onWelcome(linked, welcome(hub))).toBe("choose");
+  // 폴더가 바뀌어 같은 이름의 탭이 다른 문서일 때
+  expect(onWelcome(linked, welcome(hub, { tabId: "other", docId: "different" }))).toBe("choose");
+  expect(onWelcome({ ...linked, tabId: "main" }, welcome(hub))).toBe("choose");
+  // 보던 탭이 허브에 있으면 묻지 않고 활성 탭으로 옮긴다. 남은 변경은 원래 탭으로 보낸다
+  const elsewhere = welcome(hub, { tabId: "other", docId: local.id });
+  expect(isElsewhere(linked, elsewhere)).toBe(true);
+  expect(onWelcome(linked, elsewhere)).toEqual({ tabId: "main", base: hub, pending: [], doc: hub });
+  expect(onWelcome({ ...linked, pending: [] }, welcome(hub))).toMatchObject({ doc: hub, pending: [] });
+  expect(onWelcome({ ...unlinked, doc: createWorkflow() }, welcome(hub))).toMatchObject({ doc: hub });
+  // 탭이 생기기 전 버전이 저장한 내용은 문서 id로 이어진다
+  expect(onWelcome({ ...linked, tabId: null }, welcome(local))).toMatchObject({ tabId: "main", pending });
+  expect(onWelcome(unlinked, welcome(createWorkflow()))).toMatchObject({ tabId: "main", pending: [{}], doc: { id: local.id, nodes } });
 });
 
 test("허브가 거부하면 그 변경만 화면에서 되돌린다", () => {
@@ -251,7 +261,7 @@ test("허브가 거부하면 그 변경만 화면에서 되돌린다", () => {
   const pending = [rename("t1", { label: "거부됨" }), rename("t2", { category: "data" })];
   const shown = applyTx(doc, pending.flatMap((tx) => tx.ops));
   if (!shown.ok) throw new Error();
-  const after = onRejected({ base: doc, pending, doc: shown.doc }, "t1");
+  const after = onRejected({ tabId: "main", base: doc, pending, doc: shown.doc }, "t1");
   expect(after.pending.map((tx) => tx.txId)).toEqual(["t2"]);
   expect(after.doc.nodes[0]).toMatchObject({ label: "n", category: "data" });
 });

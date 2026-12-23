@@ -15,7 +15,8 @@ let server: HubServer | undefined;
 let child: ChildProcess | undefined;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "hub-"));
-  file = join(dir, "workflow.json");
+  file = join(dir, "main.json");
+  await writeFile(file, JSON.stringify(createWorkflow()));
 });
 afterEach(async () => {
   child?.kill("SIGKILL");
@@ -24,10 +25,10 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
-const start = async (origins: string[] = []) => (server = await startServer({ file, port: 0, origins }));
+const start = async (origins: string[] = []) => (server = await startServer({ dir, port: 0, origins }));
 const onDisk = async () => Workflow.parse(JSON.parse(await readFile(file, "utf8")));
 const add = (id: string) => ({ op: "node.add" as const, node: createNode({ id, type: "process", label: id }) });
-const tx = (txId: string, ...ops: unknown[]) => ({ t: "tx", txId, label: "test", ops });
+const tx = (txId: string, ...ops: unknown[]) => ({ t: "tx", tabId: "main", txId, label: "test", ops });
 
 async function client(port: number, hello = true) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
@@ -64,12 +65,12 @@ test("적용한 변경은 응답 전에 파일에 저장되고 모든 클라이�
 });
 
 test("같은 tx를 다시 보내도 한 번만 적용한다", async () => {
-  const { port, hub } = await start();
+  const { port, workspace } = await start();
   const a = await client(port);
   a.send(tx("t1", add("n1")));
   a.send(tx("t1", add("n1")));
   await vi.waitFor(() => expect(a.inbox.filter((m) => m.t === "applied")).toHaveLength(2));
-  expect(hub.doc.revision).toBe(1);
+  expect(workspace.hub().doc.revision).toBe(1);
 });
 
 test("허용하지 않은 Origin과 Host를 거부한다", async () => {
@@ -89,7 +90,7 @@ test("허용하지 않은 Origin과 Host를 거부한다", async () => {
 });
 
 test("잘못된 메시지를 거부하고 계속 동작한다", async () => {
-  const { port, hub } = await start();
+  const { port, workspace } = await start();
   const good = await client(port);
   for (const bad of ["{", "null", "[]", { t: "hello", protocol: 99, clientId: "x" }, tx("t0", add("early"))]) {
     expect(await (async () => { const c = await client(port, false); c.send(bad); return c.closed; })(), JSON.stringify(bad)).toBe(1008);
@@ -98,20 +99,20 @@ test("잘못된 메시지를 거부하고 계속 동작한다", async () => {
   expect(await good.reply("bad")).toMatchObject({ t: "rejected", code: "INVALID_MESSAGE" });
   good.send(tx("missing", add("ok"), { op: "node.delete", id: "nope", children: "promote" }));
   expect(await good.reply("missing")).toMatchObject({ t: "rejected", code: "NOT_FOUND", opIndex: 1 });
-  expect(hub.doc.nodes).toEqual([]);
+  expect(workspace.hub().doc.nodes).toEqual([]);
   good.send(tx("fine", add("ok")));
   expect(await good.reply("fine")).toMatchObject({ t: "applied", revision: 1 });
 });
 
 test("저장하지 못하면 거부하고 문서를 되돌리며, 다음 변경은 처리한다", async () => {
-  const { port, hub } = await start();
+  const { port, workspace } = await start();
   const a = await client(port);
   vi.spyOn(console, "error").mockImplementationOnce(() => {});
   const { mkdir } = await import("node:fs/promises");
   await mkdir(`${file}.tmp`); // 임시 파일을 만들 수 없게 한다
   a.send(tx("t1", add("n1")));
   expect(await a.reply("t1")).toMatchObject({ t: "rejected", code: "PERSIST_FAILED" });
-  expect(hub.doc.nodes).toEqual([]);
+  expect(workspace.hub().doc.nodes).toEqual([]);
   await rm(`${file}.tmp`, { recursive: true });
   a.send(tx("t2", add("n2")));
   expect(await a.reply("t2")).toMatchObject({ t: "applied", revision: 1 });
@@ -145,7 +146,7 @@ test("손상된 파일은 덮어쓰지 않고 시작을 거부한다", async () 
 
 test("강제 종료해도 응답한 변경은 파일에 남고, 다시 시작하면 이어진다", async () => {
   const launch = async () => {
-    child = spawn(process.execPath, [join(import.meta.dirname, "../src/main.ts"), "--file", file, "--port", "0"], { stdio: ["ignore", "pipe", "inherit"] });
+    child = spawn(process.execPath, [join(import.meta.dirname, "../src/main.ts"), "--dir", dir, "--port", "0"], { stdio: ["ignore", "pipe", "inherit"] });
     for await (const line of createInterface({ input: child.stdout! })) {
       const match = /127\.0\.0\.1:(\d+)/.exec(line);
       if (match) return Number(match[1]);

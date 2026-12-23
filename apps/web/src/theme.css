@@ -231,6 +231,16 @@
   .title-input:hover { background: var(--surface); }
   .title-input:focus { background: var(--surface); outline: 1.5px solid var(--accent); }
 
+  /* 탭과 파일 목록 --------------------------------------------------------- */
+  .doc-item { display: flex; align-items: center; min-width: 0; border-radius: 5px; font-size: 12px; color: var(--muted); }
+  .doc-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .doc-item[data-opened] { color: var(--ink); }
+  .doc-item[data-active] { font-weight: 600; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .doc-item > button:disabled { cursor: default; }
+  .doc-item > .doc-open { flex: 1; min-width: 0; height: 30px; padding: 0 8px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+  .doc-item > .doc-close { display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; flex-shrink: 0; border-radius: 4px; }
+  .doc-item > .doc-close:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
   }

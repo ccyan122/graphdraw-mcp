@@ -16,7 +16,7 @@ beforeEach(async () => {
   await mkdir(join(dir, "web/assets"), { recursive: true });
   await writeFile(join(dir, "web/index.html"), "<h1>page</h1>");
   await writeFile(join(dir, "web/assets/a.js"), "1");
-  server = await startServer({ file: join(dir, "workflow.json"), port: 0, web: join(dir, "web") });
+  server = await startServer({ dir: join(dir, ".graph-draw"), port: 0, web: join(dir, "web") });
   client = new Client({ name: "test", version: "0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)) as Parameters<Client["connect"]>[0]);
 });
@@ -36,15 +36,16 @@ async function call(name: string, args: object = {}) {
   return JSON.parse(text);
 }
 const refused = async (name: string, args: object, reason: string) => {
-  const before = server.hub.doc;
+  const before = server.workspace.hub().doc;
   expect(await raw(name, args), `${name} ${JSON.stringify(args)}`).toMatchObject({ failed: true, text: expect.stringContaining(reason) });
-  expect(server.hub.doc).toBe(before);
+  expect(server.workspace.hub().doc).toBe(before);
 };
-const node = (id: string) => server.hub.doc.nodes.find((n) => n.id === id)!;
+const active = () => server.workspace.tabs.active;
+const node = (id: string) => server.workspace.hub().doc.nodes.find((n) => n.id === id)!;
 
 /** 화면에서 겹치는 형제와 부모를 벗어난 자식 */
 function problems(): string[] {
-  const boxes = projectGraph(server.hub.doc).nodes.map(({ node, displaySize }) => ({ id: node.id, parentId: node.parentId, ...node.position, ...displaySize }));
+  const boxes = projectGraph(server.workspace.hub().doc).nodes.map(({ node, displaySize }) => ({ id: node.id, parentId: node.parentId, ...node.position, ...displaySize }));
   return boxes.flatMap((a, i) => {
     const parent = boxes.find((b) => b.id === a.parentId);
     const outside = parent && (a.x < 0 || a.y < 40 || a.x + a.width > parent.width || a.y + a.height > parent.height) ? [`${a.id} 벗어남`] : [];
@@ -54,11 +55,11 @@ function problems(): string[] {
   });
 }
 
-test("도구 10개와 사용 안내를 제공한다", async () => {
+test("도구 14개와 사용 안내를 제공한다", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual([
-    "add_edge", "add_node", "apply_auto_layout", "delete_edge", "delete_node",
-    "export_workflow_json", "get_graph", "toggle_group_collapse", "update_edge", "update_node",
+    "add_edge", "add_node", "apply_auto_layout", "close_tab", "create_tab", "delete_edge", "delete_node",
+    "export_workflow_json", "get_graph", "goto_tab", "list_tabs", "toggle_group_collapse", "update_edge", "update_node",
   ]);
   for (const tool of tools) expect(tool.description, tool.name).toBeTruthy();
   expect(client.getInstructions()).toContain("get_graph");
@@ -101,41 +102,41 @@ test("노드와 엣지를 고치고 지운다", async () => {
   expect(node("a").position).toEqual({ x: 400, y: 300 });
   expect(problems()).toEqual([]);
   await call("update_edge", { id: "e", target: "g", label: "l", line: "dashed" });
-  expect(server.hub.doc.edges[0]).toMatchObject({ source: "a", target: "g", label: "l", line: "dashed" });
+  expect(server.workspace.hub().doc.edges[0]).toMatchObject({ source: "a", target: "g", label: "l", line: "dashed" });
 
-  const { revision } = server.hub.doc;
-  expect(await call("update_node", { id: "a" })).toEqual({ revision }); // 바꿀 것이 없으면 리비전도 그대로다
+  const { revision } = server.workspace.hub().doc;
+  expect(await call("update_node", { id: "a" })).toEqual({ tabId: active(), revision }); // 바꿀 것이 없으면 리비전도 그대로다
   await call("delete_node", { id: "g" });
   expect(node("a").parentId).toBeNull();
-  expect(server.hub.doc.edges).toEqual([]);
+  expect(server.workspace.hub().doc.edges).toEqual([]);
   await call("add_edge", { edges: [{ id: "e2", source: "a", target: "b" }] });
   await call("delete_edge", { id: "e2" });
   await call("add_node", { nodes: [{ id: "h", type: "group", label: "h" }, { id: "c", type: "note", label: "c", parentId: "h" }] });
   await call("delete_node", { id: "h", children: "cascade" });
-  expect(server.hub.doc).toMatchObject({ nodes: [{ id: "a" }, { id: "b" }], edges: [] });
+  expect(server.workspace.hub().doc).toMatchObject({ nodes: [{ id: "a" }, { id: "b" }], edges: [] });
 });
 
 test("접고 펼치고 정렬하고 내보낸다", async () => {
   await call("add_node", { nodes: [{ id: "g", type: "group", label: "g" }, ...["a", "b", "c"].map((id) => ({ id, type: "process", label: id, parentId: "g" })), { id: "z", type: "process", label: "z" }] });
   await call("add_edge", { edges: [{ source: "a", target: "b" }, { source: "b", target: "c" }, { source: "c", target: "z" }] });
   await call("apply_auto_layout", { direction: "DOWN" });
-  expect(server.hub.doc.direction).toBe("DOWN");
+  expect(server.workspace.hub().doc.direction).toBe("DOWN");
   expect(node("a").position.y).toBeLessThan(node("b").position.y);
   await call("apply_auto_layout", { groupId: "g", direction: "RIGHT" });
   expect(node("a").position.x).toBeLessThan(node("b").position.x);
-  expect(server.hub.doc.direction).toBe("DOWN");
+  expect(server.workspace.hub().doc.direction).toBe("DOWN");
   expect(problems()).toEqual([]);
 
-  expect(await call("toggle_group_collapse", { id: "g", collapsed: true })).toEqual({ revision: 5 });
-  expect(await call("toggle_group_collapse", { id: "g", collapsed: true })).toEqual({ revision: 5 });
+  expect(await call("toggle_group_collapse", { id: "g", collapsed: true })).toEqual({ tabId: active(), revision: 5 });
+  expect(await call("toggle_group_collapse", { id: "g", collapsed: true })).toEqual({ tabId: active(), revision: 5 });
   await call("update_node", { id: "z", position: { x: node("g").position.x + 30, y: node("g").position.y + 100 } });
   await call("toggle_group_collapse", { id: "g" });
   expect(node("g")).toMatchObject({ collapsed: false });
   expect(problems()).toEqual([]);
 
   const exported = Workflow.parse(await call("export_workflow_json"));
-  expect(exported).toEqual(server.hub.doc);
-  expect(exported).toEqual(JSON.parse(await readFile(join(dir, "workflow.json"), "utf8")));
+  expect(exported).toEqual(server.workspace.hub().doc);
+  expect(exported).toEqual(JSON.parse(await readFile(join(dir, ".graph-draw", `${active()}.json`), "utf8")));
 });
 
 test("잘못된 요청은 이유를 알리고 문서를 바꾸지 않는다", async () => {
@@ -163,7 +164,7 @@ test("잘못된 요청은 이유를 알리고 문서를 바꾸지 않는다", as
 
 test("동시에 호출해도 하나씩 처리하고 겹치지 않게 놓는다", async () => {
   await Promise.all(Array.from({ length: 20 }, (_, i) => call("add_node", { nodes: [{ id: `n${i}`, type: "process", label: `${i}` }] })));
-  expect(server.hub.doc).toMatchObject({ revision: 20 });
+  expect(server.workspace.hub().doc).toMatchObject({ revision: 20 });
   expect(problems()).toEqual([]);
 });
 
@@ -187,7 +188,37 @@ test("웹 화면을 제공하되 폴더 밖과 다른 출처에는 열어 주지
   expect((await send("/mcp", { ...json, host: "evil.example" }, "POST", rpc)).status).toBe(403);
   expect((await send("/mcp")).status).toBe(405);
   expect((await send("/mcp", json, "POST", "{broken")).status).toBe(400);
-  expect(server.hub.doc.nodes).toEqual([]);
+  expect(server.workspace.hub().doc.nodes).toEqual([]);
   expect((await send("/mcp", json, "POST", rpc)).status).toBe(200);
-  expect(server.hub.doc.nodes).toHaveLength(1);
+  expect(server.workspace.hub().doc.nodes).toHaveLength(1);
+});
+
+test("탭을 만들고 옮기고 닫으며, tabId를 생략하면 활성 탭에 적용한다", async () => {
+  const first = active();
+  const { tabId: second } = await call("create_tab", { title: "둘째" });
+  expect(active()).toBe(second);
+  expect(await call("add_node", { nodes: [{ id: "a", type: "note", label: "활성" }] })).toMatchObject({ tabId: second, revision: 1 });
+  expect(await call("add_node", { tabId: first, nodes: [{ id: "a", type: "note", label: "지정" }] })).toMatchObject({ tabId: first, revision: 1 });
+  expect(await call("get_graph")).toMatchObject({ tabId: second, title: "둘째", nodes: [{ label: "활성" }] });
+  expect(await call("get_graph", { tabId: first })).toMatchObject({ tabId: first, nodes: [{ label: "지정" }] });
+  // 나머지 쓰기 도구도 지정한 탭만 바꾼다
+  await call("add_node", { tabId: first, nodes: [{ id: "g", type: "group", label: "g" }] });
+  await call("add_edge", { tabId: first, edges: [{ id: "e", source: "a", target: "g" }] });
+  await call("update_node", { tabId: first, id: "a", label: "고침" });
+  await call("update_edge", { tabId: first, id: "e", label: "고침" });
+  await call("toggle_group_collapse", { tabId: first, id: "g" });
+  await call("apply_auto_layout", { tabId: first });
+  expect(await call("export_workflow_json", { tabId: first })).toMatchObject({ revision: 7, nodes: [{ label: "고침" }, { collapsed: true }], edges: [{ label: "고침" }] });
+  await call("delete_edge", { tabId: first, id: "e" });
+  await call("delete_node", { tabId: first, id: "g" });
+  expect(await call("list_tabs")).toEqual({ activeTabId: second, tabs: [
+    { tabId: first, title: "Untitled", opened: true, revision: 9 }, { tabId: second, title: "둘째", opened: true, revision: 1 },
+  ] });
+
+  expect(await call("close_tab")).toMatchObject({ activeTabId: first, tabs: [{ tabId: first, opened: true }, { tabId: second, opened: false }] });
+  await refused("get_graph", { tabId: second }, "goto_tab");
+  await refused("add_node", { tabId: second, nodes: [{ type: "note", label: "" }] }, "goto_tab");
+  await refused("goto_tab", { tabId: "nope" }, "NOT_FOUND");
+  expect(await call("goto_tab", { tabId: second })).toEqual({ tabId: second });
+  expect(node("a").label).toBe("활성");
 });

@@ -1,4 +1,4 @@
-import { applyTx, createWorkflow, newId, Ops, type Op } from "@graph-draw/shared-schema";
+import { applyTx, createWorkflow, newId, Ops, type Op, type Tabs } from "@graph-draw/shared-schema";
 import { create } from "zustand";
 import type { Obstacle } from "./canvas/route.ts";
 import type { Replica } from "./replica.ts";
@@ -16,6 +16,10 @@ interface HistoryEntry { txId: string; ops: Op[] }
 interface State extends Replica {
   /** choose: 허브와 이 브라우저의 문서가 달라 사용자의 선택을 기다린다 */
   sync: "offline" | "online" | "choose";
+  /** 허브의 문서 목록. 연결된 적이 없으면 null */
+  tabs: Tabs | null;
+  /** 다른 문서로 바뀔 때마다 달라진다. 캔버스를 새로 만들어 끌던 동작이 새 문서에 이어지지 않게 한다 */
+  canvasKey: number;
   /** 이 탭에서 만든 변경만 쌓인다 */
   past: HistoryEntry[];
   future: HistoryEntry[];
@@ -39,10 +43,13 @@ const NOBODY: ReadonlySet<string> = new Set();
 const HISTORY_LIMIT = 200;
 
 export const useStore = create<State>()(() => ({
+  tabId: null,
   base: null,
   pending: [],
   doc: createWorkflow(),
   sync: "offline",
+  tabs: null,
+  canvasKey: 0,
   past: [],
   future: [],
   nodes: [],
@@ -100,21 +107,21 @@ function step(from: "past" | "future", to: "past" | "future"): void {
 
 /** 화면에 바로 적용하고, 허브와 연결된 문서면 보낼 목록에 넣는다(socket.ts가 보낸다) */
 function commit(ops: Op[], select?: readonly string[]): { ok: true; entry: HistoryEntry } | { ok: false; message: string } {
-  const { doc, base, pending } = getState();
+  const { tabId, doc, base, pending } = getState();
   const result = applyTx(doc, ops);
   if (!result.ok) return result;
   const txId = newId();
-  if (base) adopt({ base, pending: [...pending, { txId, label: ops[0]!.op, ops }], doc: result.doc }, select);
-  else adopt({ base, pending, doc: { ...result.doc, revision: doc.revision + 1, updatedAt: new Date().toISOString() } }, select);
+  if (base) adopt({ tabId, base, pending: [...pending, { txId, label: ops[0]!.op, ops }], doc: result.doc }, select);
+  else adopt({ tabId, base, pending, doc: { ...result.doc, revision: doc.revision + 1, updatedAt: new Date().toISOString() } }, select);
   return { ok: true, entry: { txId, ops: result.inverse } };
 }
 
 /** 문서 상태를 통째로 바꾸고 화면을 맞춘다 */
-export function adopt({ base, pending, doc }: Replica, select?: readonly string[]): void {
+export function adopt({ tabId, base, pending, doc }: Replica, select?: readonly string[]): void {
   const { editing } = getState();
   // 편집하던 항목을 다른 곳에서 지웠으면 입력창을 닫는다
   const gone = editing && !(editing.kind === "node" ? doc.nodes : doc.edges).some((item) => item.id === editing.id);
-  setState({ base, pending, doc, ...(gone && { editing: null }) });
+  setState({ tabId, base, pending, doc, ...(gone && { editing: null }) });
   syncFlow(select);
 }
 
@@ -122,6 +129,20 @@ export function adopt({ base, pending, doc }: Replica, select?: readonly string[
 export function dropHistory(txId?: string): void {
   const keep = (entry: HistoryEntry) => txId !== undefined && entry.txId !== txId;
   setState((state) => ({ past: state.past.filter(keep), future: state.future.filter(keep) }));
+}
+
+const histories = new Map<string, Pick<State, "past" | "future">>();
+
+/** 다른 문서로 바꾼다. 실행 취소 목록은 탭마다 따로 이어진다 */
+export function switchTo(replica: Replica): void {
+  const { tabId, past, future, canvasKey } = getState();
+  if (tabId !== null) histories.set(tabId, { past, future });
+  const kept = tabId === replica.tabId ? undefined : histories.get(replica.tabId!);
+  setState({
+    past: kept?.past ?? [], future: kept?.future ?? [],
+    editing: null, dragging: NOBODY, dropTargetId: null, canvasKey: canvasKey + 1,
+  });
+  adopt(replica, []);
 }
 
 /** 저장된 문서를 불러온다. 히스토리에는 남지 않는다 */

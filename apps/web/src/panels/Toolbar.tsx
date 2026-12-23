@@ -22,7 +22,7 @@ export function Toolbar() {
   const file = useRef<HTMLInputElement>(null);
 
   return (
-    <div role="toolbar" aria-label="편집 도구" className="panel absolute bottom-4 left-1/2 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto p-1">
+    <div role="toolbar" aria-label="편집 도구" className="panel absolute bottom-4 left-1/2 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto p-1">
       {SHAPES.map(([type, Icon]) => (
         <Tool
           key={type}

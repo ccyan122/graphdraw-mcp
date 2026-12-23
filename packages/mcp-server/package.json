@@ -5,8 +5,8 @@
   "type": "module",
   "exports": "./src/server.ts",
   "scripts": {
-    "start": "node src/main.ts --file ../../workflow.json --web ../../apps/web/dist",
-    "dev": "node src/main.ts --file ../../workflow.json --origin http://127.0.0.1:5173",
+    "start": "node src/main.ts --dir ../../.graph-draw --web ../../apps/web/dist",
+    "dev": "node src/main.ts --dir ../../.graph-draw --origin http://127.0.0.1:5173",
     "test": "vitest run",
     "typecheck": "tsc -p ."
   },

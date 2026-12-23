@@ -3,27 +3,24 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { extname, join, relative } from "node:path";
 import { WebSocketServer } from "ws";
-import { WorkflowFile } from "./file.ts";
-import { Hub } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
+import { Workspace } from "./workspace.ts";
 import { serveClient } from "./ws.ts";
-
-export { Hub, WorkflowFile };
 
 const MAX_MESSAGE = 256 * 1024 * 1024;
 
-export interface HubServer { hub: Hub; port: number; close: () => Promise<void> }
+export interface HubServer { workspace: Workspace; port: number; close: () => Promise<void> }
 
 /** 이 컴퓨터에서만 접근할 수 있는 허브를 연다. port가 0이면 빈 포트를 고른다 */
-export async function startServer({ file, port, origins = [], web }: {
-  file: string; port: number; /** 함께 제공할 웹 빌드 폴더 */ web?: string | undefined; /** 허브 자신 외에 허용할 웹 주소 */ origins?: string[];
+export async function startServer({ dir, port, origins = [], web }: {
+  /** 문서 폴더 */ dir: string; port: number; /** 함께 제공할 웹 빌드 폴더 */ web?: string | undefined; /** 허브 자신 외에 허용할 웹 주소 */ origins?: string[];
 }): Promise<HubServer> {
-  const hub = await Hub.open(new WorkflowFile(file));
+  const workspace = await Workspace.open(dir);
   const pages = web === undefined ? new Map<string, string>() : await listPages(web);
   const server = createServer((request, response) => {
     if (!isAllowed(request)) return response.writeHead(403).end();
     const path = request.url!.split("?", 1)[0]!;
-    const handled = path === "/mcp" ? handleMcp(request, response, hub) : sendPage(response, pages.get(path));
+    const handled = path === "/mcp" ? handleMcp(request, response, workspace) : sendPage(response, pages.get(path));
     handled.catch((error) => {
       console.error(error);
       if (!response.headersSent) response.writeHead(500);
@@ -31,7 +28,7 @@ export async function startServer({ file, port, origins = [], web }: {
     });
   });
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
-  sockets.on("connection", (socket) => serveClient(socket, hub));
+  sockets.on("connection", (socket) => serveClient(socket, workspace));
 
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => socket.destroy());
@@ -62,14 +59,14 @@ export async function startServer({ file, port, origins = [], web }: {
   }
 
   return {
-    hub,
+    workspace,
     port: actual,
     close: async () => {
       const closed = new Promise((resolve) => server.close(resolve));
       for (const client of sockets.clients) client.terminate();
       server.closeAllConnections();
       await closed;
-      await hub.idle();
+      await workspace.idle();
     },
   };
 }

@@ -8,6 +8,7 @@ const SAVE_DELAY = 300;
 
 /** 허브와 연결된 적이 있으면 확정본과 보낼 변경을, 없으면 문서만 저장한다 */
 const Linked = z.strictObject({
+  tabId: Id.nullable().default(null),
   base: Workflow,
   pending: z.array(z.strictObject({ txId: Id, label: z.string(), ops: z.array(Op) })),
 });
@@ -32,7 +33,7 @@ export function startPersistence(): void {
     const state = getState();
     if (!isWriter || !isDirty()) return;
     try {
-      localStorage.setItem(KEY, JSON.stringify(state.base ? { base: state.base, pending: state.pending } : state.doc));
+      localStorage.setItem(KEY, JSON.stringify(state.base ? { tabId: state.tabId, base: state.base, pending: state.pending } : state.doc));
       saved = state;
     } catch {
       notify("브라우저 저장 공간이 부족해 자동 저장하지 못했습니다. JSON 파일로 저장해 주세요.");
@@ -62,13 +63,13 @@ export function startPersistence(): void {
 
 function mergeStored(text: string, dirty: boolean): void {
   const stored = parseStored(text);
-  const { base, pending } = useStore.getState();
-  if (stored?.base && base && stored.base.id === base.id) {
+  const { tabId, base, pending } = useStore.getState();
+  if (stored?.base && base && stored.base.id === base.id && stored.tabId === tabId) {
     const known = new Set([...settled, ...pending.map((tx) => tx.txId)]);
     const missing = stored.pending.filter((tx) => !known.has(tx.txId));
     if (missing.length === 0) return;
     const merged = [...missing, ...pending];
-    load({ base, pending: merged, doc: replay(base, merged) });
+    load({ tabId, base, pending: merged, doc: replay(base, merged) });
   } else if (stored && !dirty) load(stored);
   else setAside(text, "other-tab", "다른 탭에서 편집하던 문서가 이 탭의 문서와 다릅니다.");
 }
@@ -80,10 +81,10 @@ function setAside(text: string, suffix: string, reason: string): void {
 
 function parseStored(text: string): Replica | null {
   const doc = parseWorkflow(text);
-  if (doc) return { base: null, pending: [], doc };
+  if (doc) return { tabId: null, base: null, pending: [], doc };
   try {
-    const { base, pending } = Linked.parse(JSON.parse(text));
-    return { base, pending, doc: replay(base, pending) };
+    const { tabId, base, pending } = Linked.parse(JSON.parse(text));
+    return { tabId, base, pending, doc: replay(base, pending) };
   } catch {
     return null;
   }

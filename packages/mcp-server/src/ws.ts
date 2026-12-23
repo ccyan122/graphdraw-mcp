@@ -1,10 +1,11 @@
-import { ClientMessage, PROTOCOL, type ServerMessage } from "@graph-draw/shared-schema";
+import { ClientMessage, type ServerMessage } from "@graph-draw/shared-schema";
 import type { WebSocket } from "ws";
-import type { Hub } from "./hub.ts";
+import { Refusal } from "./hub.ts";
+import type { Workspace } from "./workspace.ts";
 
 const INVALID = 1008;
 
-export function serveClient(socket: WebSocket, hub: Hub): void {
+export function serveClient(socket: WebSocket, workspace: Workspace): void {
   let clientId: string | null = null;
   let unsubscribe = () => {};
   const send = (message: ServerMessage) => {
@@ -27,15 +28,26 @@ export function serveClient(socket: WebSocket, hub: Hub): void {
     if (message.t === "hello") {
       clientId = message.clientId;
       unsubscribe();
-      send({ t: "welcome", protocol: PROTOCOL, doc: hub.doc });
-      unsubscribe = hub.subscribe(send);
+      send(workspace.welcome());
+      unsubscribe = workspace.subscribe(send);
       return;
     }
     if (clientId === null) return socket.close(INVALID, "hello first");
-    const { txId, label, ops } = message;
-    const result = await hub.submit({ txId, label, ops, origin: { kind: "web", clientId } });
-    // 새로 적용된 변경은 구독으로 전달된다
-    if (result.repeated || result.message.t === "rejected") send(result.message);
+    try {
+      // 새로 적용된 변경과 바뀐 탭은 구독으로 전달된다
+      if (message.t === "tab.create") await workspace.create(message.doc);
+      else if (message.t === "tab.goto") await workspace.goto(message.tabId);
+      else if (message.t === "tab.close") await workspace.close(message.tabId);
+      else {
+        const { tabId, txId, label, ops } = message;
+        const result = await workspace.hub(tabId).submit({ txId, label, ops, origin: { kind: "web", clientId } });
+        if (result.repeated || result.message.t === "rejected") send(result.message);
+      }
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      const { code, message: reason } = error;
+      send(message.t === "tx" ? { t: "rejected", txId: message.txId, code, message: reason, opIndex: null } : { t: "failed", message: reason });
+    }
   });
 }
 

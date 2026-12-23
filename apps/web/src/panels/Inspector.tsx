@@ -47,7 +47,7 @@ export function Inspector() {
 }
 
 const Panel = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <aside aria-label="속성" className="panel absolute top-4 right-4 flex max-h-[calc(100vh-7rem)] w-64 flex-col gap-3 overflow-y-auto p-3">
+  <aside aria-label="속성" className="panel absolute top-4 right-4 flex max-h-[calc(100%-7rem)] w-64 flex-col gap-3 overflow-y-auto p-3">
     <h2 className="text-[13px] font-semibold">{title}</h2>
     {children}
   </aside>

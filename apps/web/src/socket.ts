@@ -1,7 +1,7 @@
 import { applyTx, newId, PROTOCOL, ServerMessage, type ClientMessage, type Op } from "@graph-draw/shared-schema";
 import { downloadWorkflow, fitView } from "./actions.ts";
-import { onApplied, onRejected, onWelcome } from "./replica.ts";
-import { adopt, dispatch, dropHistory, notify, settled, useStore } from "./store.ts";
+import { hubReplica, isElsewhere, onApplied, onRejected, onWelcome, type Tx } from "./replica.ts";
+import { adopt, dispatch, dropHistory, notify, settled, switchTo, useStore } from "./store.ts";
 
 const { getState, setState } = useStore;
 const clientId = newId();
@@ -12,7 +12,7 @@ const url = `ws://${import.meta.env.DEV ? `127.0.0.1:${import.meta.env.VITE_HUB_
 
 let socket: WebSocket | null = null;
 let retry = RETRY.first;
-/** 지금 연결에서 이미 보낸 tx */
+/** 마지막 hello 이후에 이미 보낸 tx */
 const sent = new Set<string>();
 /** 연결이 끊긴 동안 쌓였다가 다시 보낸 변경과, 거부될 때를 위한 그 시점의 문서 */
 let resent: { ids: Set<string>; doc: ReturnType<typeof getState>["doc"] } | null = null;
@@ -29,6 +29,7 @@ export function connect(): void {
   };
   current.onclose = () => {
     setState({ sync: "offline" });
+    choice = null;
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, RETRY.max);
   };
@@ -39,45 +40,79 @@ useStore.subscribe((state, before) => {
 });
 
 const send = (message: ClientMessage) => socket?.send(JSON.stringify(message));
-const hello = () => send({ t: "hello", protocol: PROTOCOL, clientId });
+const hello = () => {
+  sent.clear();
+  send({ t: "hello", protocol: PROTOCOL, clientId });
+};
 
 function flush(): void {
-  const { sync, pending } = getState();
-  if (sync !== "online") return;
-  for (const tx of pending) {
+  const { sync, tabId, pending } = getState();
+  if (sync === "online") sendAll(tabId!, pending);
+}
+
+function sendAll(tabId: string, txs: readonly Tx[]): void {
+  for (const tx of txs) {
     if (sent.has(tx.txId)) continue;
     sent.add(tx.txId);
-    send({ t: "tx", ...tx });
+    send({ t: "tx", tabId, ...tx });
   }
 }
 
-/** 서로 다른 문서일 때 사용자의 선택. 그사이 바뀌었을 수 있으므로 허브 문서를 다시 받는다 */
+/** 허브에 없는 문서를 편집하고 있었을 때 사용자의 선택. 답으로 온 welcome에서 허브의 탭으로 옮겨 간다 */
 export function choose(selected: "hub" | "local"): void {
   choice = selected;
-  hello();
+  if (selected === "hub") hello();
+  else send({ t: "tab.create", doc: getState().doc });
+}
+
+export const createTab = () => sendTab({ t: "tab.create" });
+export const goToTab = (tabId: string) => sendTab({ t: "tab.goto", tabId });
+export const closeTab = (tabId: string) => sendTab({ t: "tab.close", tabId });
+
+function sendTab(message: ClientMessage): void {
+  if (getState().sync === "online") send(message);
 }
 
 function receive(message: ServerMessage): void {
+  // 입력 중이던 내용은 보던 탭에 확정한다
+  if (message.t === "welcome" && message.tabId !== getState().tabId) (document.activeElement as HTMLElement | null)?.blur();
   const state = getState();
   if (message.t === "welcome") {
     retry = RETRY.first;
-    const next = onWelcome(state, message.doc, choice);
-    if (next === "choose") return setState({ sync: "choose" });
+    // 연결된 채로 탭이 바뀐 것이면 보던 탭의 변경은 이미 모두 보냈다
+    const settledOnHub = choice !== null || state.sync === "online";
+    const next = settledOnHub ? hubReplica(message) : onWelcome(state, message);
+    if (next === "choose") return setState({ sync: "choose", tabs: message.tabs });
+    const switched = next.tabId !== state.tabId || next.doc.id !== state.doc.id;
+    if (switched && announced && state.toast?.id === announced.toastId) setState({ toast: null }); // 되돌리기가 다른 탭에 적용되지 않게 한다
     if (choice === "hub") backUp(state.doc, "이 브라우저에 있던 문서는 백업해 두었습니다.");
     choice = null;
-    sent.clear();
-    resent = next.pending.length > 0 ? { ids: new Set(next.pending.map((tx) => tx.txId)), doc: state.doc } : null;
-    const switched = next.doc.id !== state.doc.id;
-    if (switched) dropHistory();
-    adopt(next);
-    setState({ sync: "online" });
-    if (switched) fitView();
+    if (!settledOnHub) {
+      const elsewhere = isElsewhere(state, message);
+      const unsent = elsewhere ? state.pending : next.pending;
+      resent = unsent.length > 0 ? { ids: new Set(unsent.map((tx) => tx.txId)), doc: state.doc } : null;
+      if (elsewhere) sendAll(state.tabId!, unsent);
+    }
+    // 이 브라우저의 문서를 그대로 이어 가면 화면도 그대로 둔다
+    if (next.doc.id === state.doc.id && (state.tabId === null || state.tabId === next.tabId)) adopt(next);
+    else switchTo(next);
+    setState({ sync: "online", tabs: message.tabs });
     return;
+  }
+  if (message.t === "tabs") return setState({ tabs: message.tabs });
+  if (message.t === "failed") {
+    if (choice === "local") choice = null;
+    return notify(`탭을 바꾸지 못했습니다. ${message.message}`);
   }
   if (state.sync !== "online") return;
   if (message.t === "applied") {
     settled.add(message.txId);
     resent?.ids.delete(message.txId);
+    if (message.tabId !== state.tabId) {
+      const title = state.tabs?.items.find((tab) => tab.tabId === message.tabId)?.title;
+      if (message.origin.kind === "mcp" && !state.toast?.action) notify(`Claude: ${message.label} · "${title}" 탭`);
+      return;
+    }
     const next = onApplied(state, message);
     if (next) {
       adopt(next);

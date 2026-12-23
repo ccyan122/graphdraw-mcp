@@ -9,16 +9,18 @@ import { byId, card, edge, KEY, node } from "./helpers.ts";
 class TestHub {
   server!: HubServer;
   port = 0;
+  readonly dir: string;
   readonly file: string;
-  constructor(file: string) { this.file = file; }
+  constructor(dir: string) { this.dir = dir; this.file = join(dir, "main.json"); }
   async start() {
-    this.server = await startServer({ file: this.file, port: this.port, origins: ["http://127.0.0.1:5173"] });
+    this.server = await startServer({ dir: this.dir, port: this.port, origins: ["http://127.0.0.1:5173"] });
     this.port = this.server.port;
   }
-  get doc() { return this.server.hub.doc; }
+  get doc() { return this.server.workspace.hub().doc; }
+  docOf(tabId: string) { return this.server.workspace.hub(tabId).doc; }
   /** Claude가 도구로 바꾸는 것과 같은 경로 */
   async remote(...ops: Op[]) {
-    const { message } = await this.server.hub.submit({ txId: newId(), label: "원격", ops, origin: { kind: "mcp", clientId: "claude" } });
+    const { message } = await this.server.workspace.hub().submit({ txId: newId(), label: "원격", ops, origin: { kind: "mcp", clientId: "claude" } });
     expect(message.t).toBe("applied");
   }
   /** 실제 MCP 엔드포인트로 도구를 부른다 */
@@ -46,9 +48,8 @@ const nodes = [node("a", "process", 0, 0), node("b", "process", 500, 0), node("g
 const test = base.extend<{ hub: TestHub }>({
   hub: async ({}, use) => {
     const dir = await mkdtemp(join(tmpdir(), "e2e-hub-"));
-    const file = join(dir, "workflow.json");
-    await writeFile(file, JSON.stringify(createWorkflow({ title: "공유 문서", nodes, edges: [edge({ id: "e", source: "a", target: "b", label: "e" })] })));
-    const hub = new TestHub(file);
+    const hub = new TestHub(dir);
+    await writeFile(hub.file, JSON.stringify(createWorkflow({ title: "공유 문서", nodes, edges: [edge({ id: "e", source: "a", target: "b", label: "e" })] })));
     await hub.start();
     await use(hub);
     await hub.server.close();
@@ -198,11 +199,12 @@ for (const choice of ["hub", "local"] as const) {
     await expect(dialog).toContainText("내 문서");
     if (choice === "hub") await page.screenshot({ path: "e2e/.output/choose.png" });
     expect(hub.doc.title).toBe("공유 문서");
-    await dialog.getByRole("button", { name: choice === "hub" ? "허브 문서 열기" : "이 문서로" }).click();
+    await dialog.getByRole("button", { name: choice === "hub" ? "허브 문서 열기" : "새 탭으로" }).click();
     await online(page);
     await expect(dialog).toHaveCount(0);
     await expect(card(page, choice === "hub" ? "a" : "mine")).toBeVisible();
     await expect.poll(() => hub.doc.title).toBe(choice === "hub" ? "공유 문서" : "내 문서");
+    expect(hub.docOf("main").title).toBe("공유 문서"); // 어느 쪽을 골라도 허브 문서를 덮어쓰지 않는다
     if (choice === "hub") await expect(page.getByRole("button", { name: "백업 내려받기" })).toBeVisible();
   });
 }
@@ -258,4 +260,98 @@ test("브라우저를 닫은 동안 Claude가 만든 내용이 다시 열면 보
   await hub.tool("add_node", { nodes: [{ id: "later", type: "note", label: "나중에" }] });
   await page.goto("/");
   await expect(card(page, "later")).toBeVisible();
+});
+
+const files = (page: Page) => page.getByRole("navigation", { name: "그래프 파일" });
+const tabBar = (page: Page) => page.getByRole("navigation", { name: "열린 탭" });
+const rename = async (page: Page, id: string, text: string) => {
+  await card(page, id).dblclick();
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+};
+
+test("탭을 만들고 옮기고 닫고 다시 열며, 실행 취소는 탭마다 이어진다", async ({ page, hub }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (["error", "warning"].includes(m.type())) errors.push(m.text()); });
+  await hub.open(page);
+  await online(page);
+  await rename(page, "a", "첫 탭 편집");
+  await tabBar(page).getByRole("button", { name: "새 그래프" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  await page.getByLabel("문서 제목").fill("둘째");
+  await page.keyboard.press("Enter");
+  await expect(tabBar(page).getByRole("button", { name: "둘째", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "프로세스 추가" }).click();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  await expect.poll(() => hub.doc.nodes.length).toBe(1);
+  await page.screenshot({ path: "e2e/.output/tabs.png" });
+
+  await tabBar(page).getByRole("button", { name: "공유 문서", exact: true }).click();
+  await expect(card(page, "a")).toContainText("첫 탭 편집");
+  await page.keyboard.press("Control+z");
+  await expect(card(page, "a")).not.toContainText("첫 탭 편집");
+
+  await files(page).getByRole("button", { name: "둘째 닫기" }).click();
+  await expect(tabBar(page).getByRole("button", { name: "둘째", exact: true })).toHaveCount(0);
+  await files(page).getByRole("button", { name: "둘째", exact: true }).click();
+  await expect(tabBar(page).getByRole("button", { name: "둘째", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("입력하거나 끄는 중에 Claude가 탭을 바꿔도, 같은 id의 노드가 있는 새 탭은 그대로다", async ({ page, hub }) => {
+  const second = await hub.server.workspace.create(createWorkflow({ title: "둘째", nodes }));
+  await hub.tool("goto_tab", { tabId: "main" });
+  await hub.open(page);
+  await online(page);
+  await card(page, "a").dblclick();
+  await page.keyboard.type("입력 중");
+  await hub.tool("goto_tab", { tabId: second });
+  await expect(page.getByLabel("문서 제목")).toHaveValue("둘째");
+  await expect.poll(() => byId(hub.docOf("main"), "a").label).toBe("입력 중");
+
+  const box = (await card(page, "a").boundingBox())!;
+  await page.mouse.move(box.x + 50, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 100, box.y + 60, { steps: 4 });
+  await hub.tool("goto_tab", { tabId: "main" });
+  await expect(page.getByLabel("문서 제목")).toHaveValue("공유 문서");
+  await page.mouse.move(box.x + 200, box.y + 160, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  expect(byId(hub.docOf("main"), "a").position).toEqual({ x: 0, y: 0 });
+  expect(hub.docOf(second)).toMatchObject({ revision: 0, nodes });
+});
+
+test("다른 탭에 대한 Claude의 변경은 알리기만 하고, 되돌리기 알림은 탭을 옮기면 닫힌다", async ({ page, hub }) => {
+  const second = await hub.server.workspace.create(createWorkflow({ title: "둘째" }));
+  await hub.tool("goto_tab", { tabId: "main" });
+  await hub.open(page);
+  await online(page);
+  await hub.tool("add_node", { tabId: second, nodes: [{ id: "x", type: "note", label: "x" }] });
+  await expect(page.getByRole("status")).toContainText('"둘째" 탭');
+  await expect(card(page, "x")).toHaveCount(0);
+  await hub.tool("add_node", { nodes: [{ id: "y", type: "note", label: "y" }] });
+  await expect(page.getByRole("button", { name: "되돌리기", exact: true })).toBeVisible();
+  await tabBar(page).getByRole("button", { name: "둘째", exact: true }).click();
+  await expect(card(page, "x")).toBeVisible();
+  await expect(page.getByRole("button", { name: "되돌리기", exact: true })).toHaveCount(0);
+});
+
+test("끊긴 동안 활성 탭이 바뀌어도 변경은 원래 탭에 반영된다", async ({ page, hub }) => {
+  const second = await hub.server.workspace.create(createWorkflow({ title: "둘째" }));
+  await hub.tool("goto_tab", { tabId: "main" });
+  await hub.open(page);
+  await online(page);
+  await hub.server.close();
+  await offline(page);
+  await expect(tabBar(page).getByRole("button", { name: "둘째", exact: true })).toBeDisabled();
+  await rename(page, "a", "오프라인 편집");
+  await writeFile(join(hub.dir, "opened-tabs-id.data"), JSON.stringify({ active: second, opened: ["main", second] }));
+  await hub.start();
+  await online(page);
+  await expect(page.getByLabel("문서 제목")).toHaveValue("둘째");
+  await expect.poll(() => byId(hub.docOf("main"), "a").label).toBe("오프라인 편집");
 });

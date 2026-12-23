@@ -30,7 +30,8 @@ export function fitView(): void {
 export function addNode(type: GraphNode["type"], screen?: { x: number; y: number }): void {
   if (!flow) return;
   const { doc } = getState();
-  const center = flow.screenToFlowPosition(screen ?? { x: innerWidth / 2, y: innerHeight / 2 });
+  const canvas = document.querySelector(".react-flow")!.getBoundingClientRect();
+  const center = flow.screenToFlowPosition(screen ?? { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 });
   const size = DEFAULT_SIZE[type];
   const position = { x: Math.round(center.x - size.width / 2), y: Math.round(center.y - size.height / 2) };
   // 버튼을 연달아 눌러도 정확히 포개지지 않게 한다
@@ -87,9 +88,12 @@ export async function autoLayout(groupId?: string): Promise<void> {
 }
 
 async function compute(run: (doc: Workflow) => Promise<Op[]>): Promise<boolean> {
+  const { canvasKey } = getState();
   try {
-    return dispatch(await settledOps(() => getState().doc, run));
+    const ops = await settledOps(() => getState().doc, run);
+    return getState().canvasKey === canvasKey && dispatch(ops);
   } catch (error) {
+    if (getState().canvasKey !== canvasKey) return false; // 계산하는 동안 다른 탭으로 옮겼다
     console.error(error);
     notify("배치를 계산하지 못했습니다.");
     return false;
@@ -127,18 +131,22 @@ export function downloadWorkflow(doc: Workflow): void {
 }
 
 export async function openFile(file: File): Promise<void> {
+  const { canvasKey } = getState();
   const doc = parseWorkflow(await file.text());
   if (!doc) notify(`"${file.name}"은(는) 이 편집기의 워크플로우 파일이 아닙니다.`);
-  else replaceDoc(doc);
+  else replaceDoc(doc, canvasKey);
 }
 
-export function replaceDoc(doc: Workflow): void {
+/** 파일을 읽거나 정렬하는 동안 탭이 바뀌었으면 그 탭을 덮어쓰지 않는다 */
+function replaceDoc(doc: Workflow, canvasKey: number): void {
+  if (getState().canvasKey !== canvasKey) return;
   if (dispatch([{ op: "doc.replace", doc }], [])) fitView();
 }
 
 export async function openSample(): Promise<void> {
+  const { canvasKey } = getState();
   const { sample } = await import("./sample.ts");
   const doc = sample();
   const result = applyTx(doc, await layoutGraph(elk, doc));
-  if (result.ok) replaceDoc(result.doc);
+  if (result.ok) replaceDoc(result.doc, canvasKey);
 }
