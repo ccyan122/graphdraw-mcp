@@ -55,11 +55,11 @@ function problems(): string[] {
   });
 }
 
-test("도구 14개와 사용 안내를 제공한다", async () => {
+test("도구 15개와 사용 안내를 제공한다", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual([
     "add_edge", "add_node", "apply_auto_layout", "close_tab", "create_tab", "delete_edge", "delete_node",
-    "export_workflow_json", "get_graph", "goto_tab", "list_tabs", "toggle_group_collapse", "update_edge", "update_node",
+    "export_workflow_json", "get_graph", "goto_tab", "import_python", "list_tabs", "toggle_group_collapse", "update_edge", "update_node",
   ]);
   for (const tool of tools) expect(tool.description, tool.name).toBeTruthy();
   expect(client.getInstructions()).toContain("get_graph");
@@ -221,4 +221,31 @@ test("탭을 만들고 옮기고 닫으며, tabId를 생략하면 활성 탭에 
   await refused("goto_tab", { tabId: "nope" }, "NOT_FOUND");
   expect(await call("goto_tab", { tabId: second })).toEqual({ tabId: second });
   expect(node("a").label).toBe("활성");
+});
+
+test("파이썬 폴더를 새 탭에 그린다", async () => {
+  const path = join(dir, "sample");
+  await mkdir(path);
+  await writeFile(join(path, "a.py"), "class A:\n    def go(self): pass\ndef f(): pass\ndef run(x):\n    f()\n    x.go()\n");
+  await writeFile(join(path, "bad.py"), "def (:\n");
+  const result = await call("import_python", { path });
+  expect(result).toEqual({
+    tabId: active(), files: 1, nodes: 6, calls: 1, guessed: 1, ambiguous: 0,
+    skipped: [{ path: "bad.py", reason: expect.any(String) }], skippedCount: 1,
+  });
+  expect(server.workspace.hub().doc.title).toBe("sample");
+  expect(problems()).toEqual([]);
+  await call("import_python", { path, title: "직접 정한 제목" });
+  expect(server.workspace.hub().doc.title).toBe("직접 정한 제목");
+});
+
+test("그릴 수 없는 경로면 탭을 만들지 않는다", async () => {
+  await writeFile(join(dir, "file.py"), "");
+  await mkdir(join(dir, "empty"));
+  const { items } = server.workspace.tabs;
+  await refused("import_python", { path: "./src" }, "절대 경로");
+  await refused("import_python", { path: join(dir, "missing") }, "폴더가 없습니다");
+  await refused("import_python", { path: join(dir, "file.py") }, "폴더가 없습니다");
+  await refused("import_python", { path: join(dir, "empty") }, "파이썬 파일이 없습니다");
+  expect(server.workspace.tabs.items).toEqual(items);
 });

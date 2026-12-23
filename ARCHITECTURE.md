@@ -121,12 +121,13 @@ graph-draw-tool/
 │        │  ├─ toFlow.ts         # ProjectedGraph → React Flow (유일한 변환 지점)
 │        │  ├─ place.ts          # 그룹 넣기/빼기 판정과 좌표 변환
 │        │  ├─ route.ts          # 엣지 경로, 노드 회피, 라벨 위치
+│        │  ├─ lit.ts            # 연결 추적에서 강조할 노드와 엣지
 │        │  ├─ fit.ts            # 말줄임 줄 수와 태그 수
 │        │  ├─ NodeCard.tsx      # 일반 노드 5종
 │        │  ├─ GroupCard.tsx
 │        │  ├─ LinkEdge.tsx
 │        │  └─ TextEditor.tsx    # 인라인 편집
-│        └─ panels/              # Toolbar, Inspector, Tabs(사이드바와 탭 막대)
+│        └─ panels/              # Toolbar, Inspector, TracePanel, Tabs(사이드바와 탭 막대)
 └─ packages/
    ├─ shared-schema/             # 순수 TypeScript. DOM/Node API 사용 금지
    │  └─ src/
@@ -136,6 +137,7 @@ graph-draw-tool/
    │     ├─ create.ts            # 기본값 채우기, ID 생성
    │     ├─ reduce.ts            # applyTx(doc, ops) → { doc, inverse }
    │     ├─ project.ts           # §4 projectGraph
+   │     ├─ trace.ts             # 노드에서 들어오고 나가는 연결 탐색
    │     └─ layout.ts            # §5 elkjs 입력/출력 변환
    └─ mcp-server/
       └─ src/
@@ -146,6 +148,8 @@ graph-draw-tool/
          ├─ file.ts              # 원자적 저장, 외부 수정 감지
          ├─ ws.ts
          ├─ arrange.ts           # 좌표 없는 노드의 자리, 그룹 확대, 이웃 밀어내기
+         ├─ analyze.py           # 파이썬 코드의 정의와 호출 분석. 표준 라이브러리만 사용
+         ├─ python.ts            # analyze.py 실행, 접힌 지도로 변환
          └─ mcp.ts               # 도구 등록. SDK를 import하는 유일한 파일
 ```
 
@@ -631,6 +635,7 @@ Claude가 오래된 상태를 보고 덮어쓰는 일을 막고 싶을 때를 �
 | `create_tab` | `title?` | 빈 문서를 만들어 활성화하고 `tabId`를 돌려준다 |
 | `goto_tab` | `tabId` | 활성 탭을 바꾼다. 닫힌 문서면 다시 연다 |
 | `close_tab` | `tabId?` | 파일은 남긴다. 마지막 탭이면 빈 탭을 만든다. 결과는 `list_tabs`와 같다 |
+| `import_python` | `path`, `title?` | 파이썬 폴더를 분석해 모두 접힌 지도를 새 탭에 만든다. 절대 경로만 받고, 노드 2,000개를 넘으면 거부한다 |
 | `get_graph` | `includePositions?` | 리비전, 노드, 엣지. 기본은 좌표를 빼서 토큰을 아낀다 |
 | `add_node` | `nodes: [{ id?, type, label, subtext?, tags?, category?, parentId?, position? }]` (1~200개) | 생성된 ID 목록. 좌표가 없으면 겹치지 않는 자리에 둔다 |
 | `update_node` | `id`, 변경할 필드, `parentId?`, `position?` | 부모만 바꾸면 새 부모 안의 빈자리에 둔다 |
@@ -668,6 +673,7 @@ Claude가 오래된 상태를 보고 덮어쓰는 일을 막고 싶을 때를 �
 - **화면 구성:** 전체 캔버스 위에 하단 중앙 플로팅 툴바, 선택했을 때만 나타나는 우측 인스펙터. 왼쪽 사이드바에는 폴더의 모든 그래프를, 위쪽 탭 막대에는 열린 것만 표시한다. 허브와 연결된 적이 없으면 둘 다 나타나지 않는다.
 - **타이포그래피:** JetBrains Mono. 라벨 13px/600, 서브텍스트 11px/400, 태그 10px/500.
 - **테마:** 최초 실행 시 OS 설정을 따르고 이후 사용자의 선택을 `localStorage`에 저장한다.
+- **연결 추적:** 켜진 동안 하나만 선택한 노드를 기준으로 연결된 노드와 엣지만 강조한다. 켜짐 여부와 단계는 화면 상태일 뿐이라 문서, 실행 취소, 허브에 들어가지 않는다. 강조 대상은 문서, 기준, 단계가 바뀔 때만 다시 계산한다. 상세 설계는 [호출 지도 설계](docs/superpowers/specs/2026-12-23-python-call-map-design.md)에 있다.
 - **편집:** 더블클릭하면 제자리에서 편집한다. Enter 확정, Shift+Enter 줄바꿈, Esc 취소, Tab으로 라벨 → 서브텍스트 → 태그 이동. 한글 조합 중의 Enter는 확정으로 처리하지 않는다.
 - **접근성:** 키보드로 선택, 이동, 접기가 가능하다. 색 외에 모양이나 아이콘으로도 구분된다. `prefers-reduced-motion`을 따른다.
 
@@ -740,7 +746,7 @@ DB, 로그인, 원격 협업, 다른 사용자의 커서 표시, PNG/SVG 내보�
 | # | 항목 | 결정 |
 |---|---|---|
 | Q1 | Claude Code 연결 | HTTP. `pnpm dev` 한 번으로 허브와 웹을 함께 실행 |
-| Q2 | 엣지 도구 | `update_edge`, `delete_edge` 추가 (탭 도구 4개를 더해 총 14개) |
+| Q2 | 엣지 도구 | `update_edge`, `delete_edge` 추가 (탭 도구 4개를 더해 총 14개. 이후 `import_python` 추가) |
 | Q3 | 펼칠 때의 겹침 | 그룹 내부를 보존하고 `sporeOverlap`으로 형제를 밀어냄 |
 | Q4 | React Flow | v13. 설치된 타입 정의를 확인하고 작성 |
 | Q5 | 넘치는 텍스트와 태그 | 말줄임 후 클릭하면 확장(§8) |

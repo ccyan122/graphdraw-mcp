@@ -6,9 +6,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import ElkModule from "elkjs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { basename } from "node:path";
 import { z } from "zod";
 import { arrange } from "./arrange.ts";
 import { Refusal, type Edit } from "./hub.ts";
+import { analyze, buildMap } from "./python.ts";
 import type { Workspace } from "./workspace.ts";
 
 // CommonJS 패키지라 default의 타입이 모듈 해석 방식마다 다르게 보인다. Node에서는 항상 이 모양이다
@@ -21,7 +23,8 @@ const INSTRUCTIONS = `사용자가 웹 에디터에서 함께 보고 있는 아�
 - 노드에는 auth-service처럼 의미 있는 id를 직접 지정한다. 그러면 응답을 기다리지 않고 엣지를 작성할 수 있다.
 - 여러 개는 add_node, add_edge 한 번에 담는다. 소속 그룹도 같은 호출에서 함께 만들 수 있다.
 - 좌표는 지정하지 말고, 구조를 다 만든 뒤 apply_auto_layout을 한 번 호출한다. 사용자가 직접 배치한 그림에 일부만 더할 때는 전체 정렬 대신 해당 그룹만 정렬한다.
-- 라벨은 짧게 쓰고 자세한 내용은 subtext에 쓴다. 흐름의 분기는 decision과 엣지 라벨로 표현한다.`;
+- 라벨은 짧게 쓰고 자세한 내용은 subtext에 쓴다. 흐름의 분기는 decision과 엣지 라벨로 표현한다.
+- 파이썬 저장소의 호출 구조는 노드를 직접 만들지 말고 import_python에 폴더의 절대 경로를 넘긴다.`;
 
 const tab = { tabId: Id.optional().describe("대상 탭. 생략하면 현재 활성 탭") };
 const common = { ...tab, expectedRevision: z.number().int().nonnegative().optional().describe("지정하면 문서가 이 리비전일 때만 적용한다") };
@@ -86,6 +89,24 @@ export function createMcpServer(workspace: Workspace): McpServer {
     inputSchema: z.strictObject({ title: Workflow.shape.title.optional().describe("다이어그램 제목") }),
     annotations: write,
   }, (input) => reply(async () => ({ tabId: await workspace.create(createWorkflow(defined(input))) })));
+
+  server.registerTool("import_python", {
+    description: "파이썬 폴더의 파일, 클래스, 함수와 호출 관계를 분석해 모두 접힌 지도를 새 탭에 그린다. 코드는 실행하지 않는다. 응답의 calls는 확정, guessed는 이름만 일치하는 추정(점선) 연결의 수, ambiguous는 어느 것인지 알 수 없는 호출이 있는 메서드의 수다. 큰 저장소는 하위 폴더를 지정한다.",
+    inputSchema: z.strictObject({
+      path: z.string().min(1).describe("분석할 폴더의 절대 경로"),
+      title: Workflow.shape.title.optional().describe("다이어그램 제목. 생략하면 폴더 이름"),
+    }),
+    annotations: write,
+  }, ({ path, title }) => reply(async () => {
+    const analysis = await analyze(path);
+    const doc = await buildMap(elk, analysis, { root: path, title: title ?? (basename(path) || path).slice(0, 200) });
+    const guessed = doc.edges.filter((e) => e.line === "dotted").length;
+    return {
+      tabId: await workspace.create(doc),
+      files: analysis.files, nodes: doc.nodes.length, calls: doc.edges.length - guessed, guessed, ambiguous: Object.keys(analysis.ambiguous).length,
+      skipped: analysis.skipped.slice(0, 20), skippedCount: analysis.skipped.length,
+    };
+  }));
 
   server.registerTool("goto_tab", {
     description: "활성 탭을 바꾼다. 닫힌 문서면 다시 연다. 사용자의 화면도 그 탭으로 바뀐다.",
