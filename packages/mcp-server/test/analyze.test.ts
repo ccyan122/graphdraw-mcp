@@ -1,0 +1,152 @@
+import { execFile } from "node:child_process";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, expect, test } from "vitest";
+
+const script = fileURLToPath(new URL("../src/analyze.py", import.meta.url));
+let dir: string;
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "analyze-")); });
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+
+interface Result {
+  files: number;
+  skipped: { path: string; reason: string }[];
+  defs: { id: string; kind: string; path: string; line: number; parent: string | null }[];
+  calls: { source: string; target: string; guessed: boolean }[];
+  ambiguous: Record<string, number>;
+}
+async function run(files: Record<string, string>, root = "."): Promise<Result> {
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), text);
+  }
+  const { stdout, stderr } = await promisify(execFile)("python", ["-I", script, join(dir, root)]);
+  expect(stderr).toBe("");
+  return JSON.parse(stdout);
+}
+const edges = ({ calls }: Result) => calls.map((c) => `${c.source} -> ${c.target}${c.guessed ? "?" : ""}`).sort();
+const ids = ({ defs }: Result) => defs.map((d) => d.id).sort();
+
+test("import한 함수와 모듈의 함수는 확정이다", async () => {
+  const result = await run({
+    "pkg/__init__.py": "",
+    "pkg/a.py": "from .b import save as s\nfrom . import b\nimport pkg.b\ndef run():\n    s()\n    b.load()\n    pkg.b.drop()\n",
+    "pkg/b.py": "def save(): pass\ndef load(): pass\ndef drop(): pass\n",
+  });
+  expect(edges(result)).toEqual(["pkg/a.py::run -> pkg/b.py::drop", "pkg/a.py::run -> pkg/b.py::load", "pkg/a.py::run -> pkg/b.py::save"]);
+  expect(result.files).toBe(3);
+  expect(result.defs).toContainEqual({ id: "pkg/b.py::load", kind: "function", path: "pkg/b.py", line: 2, parent: null });
+});
+
+test("다시 내보낸 이름과 별표 import를 따라간다", async () => {
+  expect(edges(await run({
+    "pkg/__init__.py": "from .core import go\nfrom .more import *\n",
+    "pkg/core.py": "def go(): pass\n",
+    "pkg/more.py": "from . import more\ndef extra(): pass\n",
+    "main.py": "from pkg import go, extra\ndef run():\n    go()\n    extra()\n",
+  }))).toEqual(["main.py::run -> pkg/core.py::go", "main.py::run -> pkg/more.py::extra"]);
+});
+
+test("src 구조, 같은 폴더의 스크립트, 패키지 자체를 지정한 경우의 import를 찾는다", async () => {
+  const files = {
+    "src/app/__init__.py": "",
+    "src/app/a.py": "from app.b import f\nimport subprocess\ndef run():\n    f()\n    subprocess.call()\n",
+    "src/app/b.py": "def f(): pass\n",
+    "src/app/subprocess.py": "def call(): pass\n",
+    "tools/x.py": "import helper\ndef run(): helper.h()\n",
+    "tools/helper.py": "def h(): pass\n",
+  };
+  expect(edges(await run(files))).toEqual(["src/app/a.py::run -> src/app/b.py::f", "tools/x.py::run -> tools/helper.py::h"]);
+  expect(edges(await run({}, "src/app"))).toEqual(["a.py::run -> b.py::f"]);
+});
+
+test("self와 super는 다른 파일의 부모 클래스까지 찾는다", async () => {
+  expect(edges(await run({
+    "base.py": "class Base:\n    def save(self): pass\n    def close(self): pass\n",
+    "child.py": "import base\nclass Child(base.Base):\n    def close(self): pass\n    def run(self):\n        self.save()\n        super().close()\n",
+    "loop.py": "class A(B): pass\nclass B(A):\n    def go(self): super().nothing()\n",
+  }))).toEqual(["child.py::Child.run -> base.py::Base.close", "child.py::Child.run -> base.py::Base.save"]);
+});
+
+test("저장소 밖의 부모를 부르는 super는 외부 호출이다", async () => {
+  const result = await run({ "a.py": "class A(dict):\n    def __init__(self): super().__init__()\nclass B:\n    def __init__(self): pass\nclass C:\n    def __init__(self): pass\n" });
+  expect([edges(result), result.ambiguous]).toEqual([[], {}]);
+});
+
+test("클래스 생성은 직접 정의한 __init__이나 클래스로 이어진다", async () => {
+  expect(edges(await run({ "a.py": "class A:\n    def __init__(self): pass\nclass B(A): pass\ndef run():\n    A()\n    B()\n" })))
+    .toEqual(["a.py::run -> a.py::A.__init__", "a.py::run -> a.py::B"]);
+});
+
+test("대상을 모르는 메서드는 후보가 하나면 추정, 여럿이면 모호하다", async () => {
+  const result = await run({
+    "a.py": "class A:\n    def only(self): pass\n    def many(self): pass\nclass B:\n    def many(self): pass\n",
+    "b.py": "def run(x):\n    x.only()\n    x.many()\n    x.y[0].many()\n",
+  });
+  expect(edges(result)).toEqual(["b.py::run -> a.py::A.only?"]);
+  expect(result.ambiguous).toEqual({ "a.py::A.many": 2, "a.py::B.many": 2 });
+});
+
+test("외부 모듈, 내장 함수, 리터럴의 메서드는 이름이 같아도 연결하지 않는다", async () => {
+  const result = await run({ "a.py": "import os\nimport numpy as np\nclass A:\n    def getcwd(self): pass\n    def join(self): pass\n    def sum(self): pass\ndef run():\n    os.getcwd()\n    print()\n    ', '.join([])\n    np.array([]).sum()\n" });
+  expect([edges(result), result.ambiguous]).toEqual([[], {}]);
+});
+
+test("매개변수와 지역 변수가 가린 함수로는 연결하지 않는다", async () => {
+  expect(edges(await run({
+    "a.py": "import b\ndef load(): pass\ndef one(load): load()\ndef two():\n    load = 1\n    load()\ndef three():\n    return (lambda load: load())(1)\ndef four(b): b.f()\ndef five():\n    global load\n    load = 1\n    load()\n",
+    "b.py": "def f(): pass\n",
+  }))).toEqual(["a.py::five -> a.py::load"]);
+});
+
+test("같은 이름을 여러 번 정의해도 하나로 합친다", async () => {
+  const result = await run({ "a.py": "import sys\nif sys.argv:\n    def f(): pass\nelse:\n    def f(): g()\ndef g(): pass\nclass A:\n    @property\n    def x(self): pass\n    @x.setter\n    def x(self, v): g()\n" });
+  expect(ids(result)).toEqual(["a.py::A", "a.py::A.x", "a.py::f", "a.py::g"]);
+  expect(edges(result)).toEqual(["a.py::A.x -> a.py::g", "a.py::f -> a.py::g"]);
+});
+
+test("파일을 불러올 때의 호출은 <module>에서 나간다", async () => {
+  const f = "def f(): pass\n";
+  const result = await run({
+    "top.py": `${f}f()\n`, "body.py": `${f}class A:\n    x = f()\n`, "deco.py": `${f}@f\ndef g(): pass\n`,
+    "arg.py": `${f}def g(x=f()): pass\n`, "none.py": `${f}print()\n`,
+  });
+  expect(edges(result)).toEqual(["arg", "body", "deco", "top"].map((m) => `${m}.py::<module> -> ${m}.py::f`));
+  expect(result.defs.filter((d) => d.kind === "module").map((d) => d.path).sort()).toEqual(["arg.py", "body.py", "deco.py", "top.py"]);
+});
+
+test("중첩 함수의 호출은 바깥 함수에 합친다", async () => {
+  const result = await run({ "a.py": "def f(): pass\ndef outer():\n    def inner(): f()\n    inner()\n" });
+  expect(edges(result)).toEqual(["a.py::outer -> a.py::f"]);
+  expect(ids(result)).toEqual(["a.py::f", "a.py::outer"]);
+});
+
+test("같은 호출은 하나로 합치고 확정이 추정보다 앞선다", async () => {
+  expect(edges(await run({ "a.py": "class A:\n    def go(self): pass\n    def run(self, x):\n        x.go()\n        self.go()\n        self.go()\n        self.run(x)\n" })))
+    .toEqual(["a.py::A.run -> a.py::A.go"]);
+});
+
+test("읽지 못한 파일은 알리고, 가상 환경과 숨은 폴더는 건너뛴다", async () => {
+  const result = await run({
+    "ok.py": "def f(): pass\n", "bad.py": "def (:\n", "null.py": "x = 1\0\n", ".hidden/a.py": "", "node_modules/a.py": "",
+    "myenv/pyvenv.cfg": "", "myenv/lib/a.py": "",
+  });
+  expect(result.files).toBe(1);
+  expect(result.skipped).toEqual([{ path: "bad.py", reason: expect.any(String) }, { path: "null.py", reason: expect.any(String) }]);
+});
+
+test("대상 코드를 실행하지 않는다", async () => {
+  const ran = join(dir, "ran.txt");
+  await run({ "a.py": `open(${JSON.stringify(ran)}, "w")\n` });
+  await expect(access(ran)).rejects.toThrow();
+});
+
+test("저장소 안에서 가져온 변수의 메서드는 외부가 아니라 추정이다", async () => {
+  expect(edges(await run({
+    "state.py": "class DB:\n    def save(self): pass\ndb = DB()\n",
+    "a.py": "import state\nfrom state import db\ndef one(): db.save()\ndef two(): state.db.save()\n",
+  })).filter((e) => e.startsWith("a.py"))).toEqual(["a.py::one -> state.py::DB.save?", "a.py::two -> state.py::DB.save?"]);
+});
