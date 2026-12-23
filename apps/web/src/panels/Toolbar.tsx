@@ -1,12 +1,12 @@
 import type { GraphNode } from "@graph-draw/shared-schema";
 import {
   Cylinder, Diamond, FolderOpen, Grid3x3, Group, Hexagon, Maximize, Moon, MoveDown, MoveRight,
-  Network, Redo2, Save, Square, StickyNote, Sun, Undo2, type LucideIcon,
+  Network, Redo2, Save, Square, StickyNote, Sun, Undo2, Waypoints, type LucideIcon,
 } from "lucide-react";
 import { useRef } from "react";
 import { addNode, autoLayout, fitView, NODE_NAMES, openFile, saveFile } from "../actions.ts";
 import { NODE_DRAG_TYPE } from "../canvas/Canvas.tsx";
-import { dispatch, redo, setGrid, setTheme, undo, useStore } from "../store.ts";
+import { dispatch, redo, setGrid, setTheme, toggleTracing, undo, useStore } from "../store.ts";
 
 const SHAPES: [GraphNode["type"], LucideIcon][] = [
   ["process", Square], ["decision", Diamond], ["database", Cylinder],
@@ -19,6 +19,7 @@ export function Toolbar() {
   const direction = useStore((s) => s.doc.direction);
   const theme = useStore((s) => s.theme);
   const grid = useStore((s) => s.grid);
+  const tracing = useStore((s) => s.tracing);
   const file = useRef<HTMLInputElement>(null);
 
   return (
@@ -40,6 +41,7 @@ export function Toolbar() {
       <Tool label="실행 취소 (Ctrl+Z)" Icon={Undo2} onClick={undo} disabled={!canUndo} />
       <Tool label="다시 실행 (Ctrl+Shift+Z)" Icon={Redo2} onClick={redo} disabled={!canRedo} />
       <Divider />
+      <Tool label="연결 추적 (T)" Icon={Waypoints} aria-pressed={tracing} onClick={toggleTracing} />
       <Tool label="자동 정렬" Icon={Network} onClick={() => void autoLayout()} />
       <Tool
         label={direction === "RIGHT" ? "정렬 방향: 오른쪽" : "정렬 방향: 아래"}

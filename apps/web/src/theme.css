@@ -208,16 +208,24 @@
     font-size: 11px; line-height: 16px; font-weight: 600; background: var(--surface);
   }
 
+  /* 연결 추적에서 무관한 항목 */
+  [data-dim] { opacity: 0.2; }
+  :focus-visible > [data-dim], :focus-visible > * > [data-dim] { opacity: 1; }
+
   /* 패널 ---------------------------------------------------------------- */
   .panel { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); }
   .tool { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 5px; transition: background 150ms; }
   .tool:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 9%, transparent); }
   .tool:disabled { opacity: 0.35; cursor: default; }
+  .tool[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
   .button {
     display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 12px;
     border: 1px solid var(--line); border-radius: 5px; font-size: 12px; color: var(--ink); background: var(--surface);
   }
   .button:hover { border-color: var(--muted); }
+  .button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  .trace-link { display: flex; width: 100%; gap: 8px; padding: 4px 6px; border-radius: 4px; text-align: left; }
+  .trace-link:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
   .button.danger { color: var(--danger); }
   .field { display: grid; gap: 4px; font-size: 11px; color: var(--muted); }
   .field.row { grid-template-columns: 1fr 1.4fr; align-items: center; }

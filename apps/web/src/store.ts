@@ -1,5 +1,6 @@
-import { applyTx, createWorkflow, newId, Ops, type Op, type Tabs } from "@graph-draw/shared-schema";
+import { applyTx, createWorkflow, newId, Ops, traceGraph, type Op, type Tabs, type Trace, type TraceDepth } from "@graph-draw/shared-schema";
 import { create } from "zustand";
+import { litIds } from "./canvas/lit.ts";
 import type { Obstacle } from "./canvas/route.ts";
 import type { Replica } from "./replica.ts";
 import { toFlow, type FlowEdge, type FlowNode } from "./canvas/toFlow.ts";
@@ -31,6 +32,13 @@ interface State extends Replica {
   /** 노드 하나만 선택되었을 때 그 ID. 넘친 내용을 펼치는 조건 */
   soloId: string | null;
 
+  /** 켜져 있으면 하나만 선택한 노드의 연결을 강조한다. 문서에는 저장하지 않는다 */
+  tracing: boolean;
+  traceDepth: TraceDepth;
+  trace: Trace | null;
+  /** 강조할 노드와 엣지. null이면 모두 평소대로 보인다 */
+  lit: ReadonlySet<string> | null;
+
   dragging: ReadonlySet<string>;
   dropTargetId: string | null;
   editing: Editing | null;
@@ -56,6 +64,10 @@ export const useStore = create<State>()(() => ({
   edges: [],
   obstacles: [],
   soloId: null,
+  tracing: false,
+  traceDepth: 2,
+  trace: null,
+  lit: null,
   dragging: NOBODY,
   dropTargetId: null,
   editing: null,
@@ -162,6 +174,35 @@ export function setFlow(flow: Partial<Pick<State, "nodes" | "edges" | "obstacles
   const selected = nodes.filter((n) => n.selected);
   const solo = selected.length === 1 && !edges.some((e) => e.selected) ? selected[0]!.id : null;
   setState({ ...flow, soloId: solo });
+  retrace();
+}
+
+export function setTracing(patch: Partial<Pick<State, "tracing" | "traceDepth">>): void {
+  setState(patch);
+  retrace();
+}
+
+export function toggleTracing(): void {
+  const { tracing, soloId } = getState();
+  setTracing({ tracing: !tracing });
+  if (!tracing && soloId === null) notify("노드를 하나 선택하면 연결을 추적합니다.");
+}
+
+let traced: readonly unknown[] = [];
+
+/** 드래그 중에는 setFlow가 매 프레임 불리므로 입력이 바뀌었을 때만 다시 계산한다 */
+function retrace(): void {
+  const { doc, soloId, tracing, traceDepth, edges, trace: old } = getState();
+  if (!tracing || soloId === null) {
+    traced = [];
+    if (old) setState({ trace: null, lit: null });
+    return;
+  }
+  const inputs = [doc, soloId, traceDepth];
+  if (inputs.every((value, i) => value === traced[i])) return;
+  traced = inputs;
+  const trace = traceGraph(doc, soloId, traceDepth);
+  setState({ trace, lit: litIds(doc.nodes, edges.map((e) => e.data!.projected), trace) });
 }
 
 export const setDragging = (ids: readonly string[]) =>

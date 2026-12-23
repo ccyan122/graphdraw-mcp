@@ -13,6 +13,7 @@ import type { CardNode } from "./toFlow.ts";
 export const NodeCard = memo(function NodeCard({ id, data: { node }, selected, dragging, width, height }: NodeProps<CardNode>) {
   const editing = useStore((s) => (s.editing?.kind === "node" && s.editing.id === id ? s.editing.field : null));
   const solo = useStore((s) => s.soloId === id);
+  const dim = useStore((s) => s.lit !== null && !s.lit.has(id));
   // 리사이즈 중에는 문서보다 React Flow의 값이 앞선다
   const size: Size = { width: width ?? node.size.width, height: height ?? node.size.height };
 
@@ -45,7 +46,7 @@ export const NodeCard = memo(function NodeCard({ id, data: { node }, selected, d
   const target = { kind: "node", id } as const;
 
   return (
-    <div className="card" data-type={type} data-category={node.category} data-open={open || undefined}>
+    <div className="card" data-type={type} data-category={node.category} data-open={open || undefined} data-dim={dim || undefined}>
       <div className="card-face" style={{ ...(open ? { width: shape.width } : shape), left: (size.width - shape.width) / 2 }}>
         <Outline type={type} {...shape} />
         <div

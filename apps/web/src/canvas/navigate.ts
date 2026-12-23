@@ -1,5 +1,6 @@
+import type { GraphNode } from "@graph-draw/shared-schema";
 import type { ReactFlowInstance } from "@xyflow/react";
-import { flowInstance } from "../actions.ts";
+import { flowInstance, toggleGroup } from "../actions.ts";
 import { dispatch, syncFlow, useStore } from "../store.ts";
 import { absolutePosition, placeOps } from "./place.ts";
 import type { FlowEdge, FlowNode } from "./toFlow.ts";
@@ -69,14 +70,46 @@ export function readingOrder(nodes: readonly FlowNode[], direction: "RIGHT" | "D
 }
 
 function reveal(flow: ReactFlowInstance<FlowNode, FlowEdge>, id: string): void {
-  const { doc, nodes } = useStore.getState();
-  const node = nodes.find((n) => n.id === id)!;
-  const at = absolutePosition(new Map(doc.nodes.map((n) => [n.id, n])), id);
-  const center = { x: at.x + node.width! / 2, y: at.y + node.height! / 2 };
+  const center = centerOf(id);
   const screen = flow.flowToScreenPosition(center);
   const { left, top, right, bottom } = document.querySelector(".react-flow")!.getBoundingClientRect();
   if (screen.x > left && screen.y > top && screen.x < right && screen.y < bottom) return;
   void flow.setCenter(center.x, center.y, { zoom: flow.getZoom() });
+}
+
+function centerOf(id: string): { x: number; y: number } {
+  const { doc, nodes } = useStore.getState();
+  const node = nodes.find((n) => n.id === id)!;
+  const at = absolutePosition(new Map(doc.nodes.map((n) => [n.id, n])), id);
+  return { x: at.x + node.width! / 2, y: at.y + node.height! / 2 };
+}
+
+/** 접힌 조상을 바깥쪽부터 펼치고, 노드를 선택해 화면 가운데에 보여 준다 */
+export async function goToNode(id: string): Promise<void> {
+  const { canvasKey } = useStore.getState();
+  for (let last: string | null = null; ; ) {
+    const state = useStore.getState();
+    if (state.canvasKey !== canvasKey || !state.doc.nodes.some((n) => n.id === id)) return;
+    const collapsed = outermostCollapsed(state.doc.nodes, id);
+    if (collapsed === null) break;
+    if (collapsed === last) return; // 펼치지 못했다. 이유는 toggleGroup이 알렸다
+    await toggleGroup(collapsed);
+    last = collapsed;
+  }
+  syncFlow([id]);
+  const flow = flowInstance();
+  const { x, y } = centerOf(id);
+  if (flow) void flow.setCenter(x, y, { zoom: flow.getZoom() });
+}
+
+function outermostCollapsed(nodes: readonly GraphNode[], id: string): string | null {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  let found: string | null = null;
+  for (let p = byId.get(id)!.parentId; p !== null; p = byId.get(p)!.parentId) {
+    const group = byId.get(p)!;
+    if (group.type === "group" && group.collapsed) found = p;
+  }
+  return found;
 }
 
 /** 오른쪽 버튼으로 끌어 화면을 옮긴다. 노드나 엣지 위에서 시작해도 된다 */

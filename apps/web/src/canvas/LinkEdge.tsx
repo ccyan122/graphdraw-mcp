@@ -10,6 +10,7 @@ export const LinkEdge = memo(function LinkEdge({ id, source, target, data, selec
   const from = useBox(source);
   const to = useBox(target);
   const editing = useStore((s) => (s.editing?.kind === "edge" && s.editing.id === id ? s.editing.field : null));
+  const dim = useStore((s) => s.lit !== null && !s.lit.has(id));
   const obstacles = useStore((s) => s.obstacles);
   const line = useRef<SVGGElement>(null);
   const geometry = from && to && data ? route(from, to, data.projected, data.labelAt, obstacles) : null;
@@ -36,7 +37,7 @@ export const LinkEdge = memo(function LinkEdge({ id, source, target, data, selec
 
   return (
     <>
-      <g ref={line}>
+      <g ref={line} data-dim={dim || undefined}>
         <BaseEdge
           path={path}
           className="link"
@@ -51,6 +52,7 @@ export const LinkEdge = memo(function LinkEdge({ id, source, target, data, selec
             className="link-label nodrag nopan"
             data-selected={selected || undefined}
             data-open={open || undefined}
+            data-dim={dim || undefined}
             style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
             onClick={() => syncFlow([id])}
             onDoubleClick={(e) => {

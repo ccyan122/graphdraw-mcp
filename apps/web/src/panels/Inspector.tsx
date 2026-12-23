@@ -4,6 +4,7 @@ import { autoLayout, deleteSelected, NODE_NAMES, readText, toggleGroup, writeTex
 import { CATEGORIES } from "../category.tsx";
 import { dispatch, useStore, type Editing, type TextField } from "../store.ts";
 import { useDraft } from "../useDraft.ts";
+import { TracePanel } from "./TracePanel.tsx";
 
 /** 선택했을 때만 나타나는 속성 패널 */
 export function Inspector() {
@@ -56,6 +57,7 @@ const Panel = ({ title, children }: { title: string; children: React.ReactNode }
 function NodeFields({ node }: { node: GraphNode }) {
   return (
     <>
+      <TracePanel />
       <TextFields kind="node" item={node} />
       <CategoryPicker nodes={[node]} />
       {node.type === "group" ? (

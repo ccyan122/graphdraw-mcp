@@ -13,13 +13,14 @@ import type { ContainerNode } from "./toFlow.ts";
 export const GroupCard = memo(function GroupCard({ id, data: { node, summary } }: NodeProps<ContainerNode>) {
   const editing = useStore((s) => (s.editing?.kind === "node" && s.editing.id === id ? s.editing.field : null));
   const solo = useStore((s) => s.soloId === id);
+  const dim = useStore((s) => s.lit !== null && !s.lit.has(id));
   const isTarget = useStore((s) => s.dropTargetId === id);
   const open = solo || editing !== null;
   const target = { kind: "node", id } as const;
   const Chevron = summary ? ChevronRight : ChevronDown;
 
   return (
-    <div className="group-card" data-category={node.category} data-collapsed={summary !== null || undefined} data-drop={isTarget || undefined} data-open={open || undefined}>
+    <div className="group-card" data-category={node.category} data-collapsed={summary !== null || undefined} data-drop={isTarget || undefined} data-open={open || undefined} data-dim={dim || undefined}>
       <header>
         <button
           type="button"

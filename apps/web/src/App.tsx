@@ -8,7 +8,7 @@ import { Sidebar, TabBar } from "./panels/Tabs.tsx";
 import { Toolbar } from "./panels/Toolbar.tsx";
 import { choose } from "./socket.ts";
 import { useDraft } from "./useDraft.ts";
-import { dispatch, redo, setEditing, undo, useStore } from "./store.ts";
+import { dispatch, redo, setEditing, toggleTracing, undo, useStore } from "./store.ts";
 
 export function App() {
   const canvasKey = useStore((s) => s.canvasKey);
@@ -65,6 +65,9 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.key === "F2") {
     const { soloId } = useStore.getState();
     if (soloId !== null) setEditing({ kind: "node", id: soloId, field: "label" });
+  } else if (e.code === "KeyT" && !mod && !e.altKey && !e.repeat) { // 한글 입력 상태에서는 key가 달라진다
+    e.preventDefault();
+    toggleTracing();
   } else if (navigateByKey(e)) e.preventDefault();
 }
 
