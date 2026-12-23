@@ -150,3 +150,9 @@ test("저장소 안에서 가져온 변수의 메서드는 외부가 아니라 �
     "a.py": "import state\nfrom state import db\ndef one(): db.save()\ndef two(): state.db.save()\n",
   })).filter((e) => e.startsWith("a.py"))).toEqual(["a.py::one -> state.py::DB.save?", "a.py::two -> state.py::DB.save?"]);
 });
+
+test("내장 타입에도 있는 메서드는 후보가 하나여도 추정하지 않고 모호로 센다", async () => {
+  const result = await run({ "a.py": "class Header:\n    def append(self): pass\n    def fold(self): pass\ndef run(x):\n    x.append(1)\n    x.fold()\n" });
+  expect(edges(result)).toEqual(["a.py::run -> a.py::Header.fold?"]);
+  expect(result.ambiguous).toEqual({ "a.py::Header.append": 1 });
+});

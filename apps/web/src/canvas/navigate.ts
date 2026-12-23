@@ -10,6 +10,8 @@ const ARROWS: Record<string, readonly [number, number]> = {
 };
 const NODE_STEP = 5;
 const VIEW_STEP = 60;
+/** 목록에서 이동했을 때 글자를 읽을 수 있는 최소 배율 */
+const READABLE_ZOOM = 0.8;
 
 /** 처리한 키면 true */
 export function navigateByKey(e: KeyboardEvent): boolean {
@@ -99,7 +101,7 @@ export async function goToNode(id: string): Promise<void> {
   syncFlow([id]);
   const flow = flowInstance();
   const { x, y } = centerOf(id);
-  if (flow) void flow.setCenter(x, y, { zoom: flow.getZoom() });
+  if (flow) void flow.setCenter(x, y, { zoom: Math.max(flow.getZoom(), READABLE_ZOOM) });
 }
 
 function outermostCollapsed(nodes: readonly GraphNode[], id: string): string | null {

@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 
 SKIPPED_DIRS = {"venv", "env", "node_modules", "__pycache__", "site-packages", "build", "dist"}
 STDLIB = getattr(sys, "stdlib_module_names", frozenset())
+# 대상이 list나 str일 때가 많아 이름만으로는 추정하지 않는다
+BUILTIN_METHODS = {name for kind in (str, bytes, bytearray, list, dict, set, tuple) for name in dir(kind) if not name.startswith("__")}
 Function = (ast.FunctionDef, ast.AsyncFunctionDef)
 Literal = (ast.Constant, ast.JoinedStr, ast.List, ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.SetComp, ast.DictComp)
 
@@ -291,7 +293,7 @@ class Project:
             self._add_call(scope.source, target.id, False)
         elif isinstance(func, ast.Attribute) and not self._is_external(func, module, scope):
             candidates = self.methods.get(func.attr, [])
-            if len(candidates) == 1:
+            if len(candidates) == 1 and func.attr not in BUILTIN_METHODS:
                 self._add_call(scope.source, candidates[0].id, True)
             else:
                 for candidate in candidates:

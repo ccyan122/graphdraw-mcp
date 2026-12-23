@@ -82,3 +82,14 @@ test("입력 중의 t는 단축키가 아니다", async ({ page }) => {
   await page.getByLabel("라벨").press("t");
   await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
 });
+
+test("목록은 소속 그룹을 함께 보여 주고, 멀리서 이동해도 글자가 읽히게 확대한다", async ({ page }) => {
+  await open(page, { ...doc, nodes: [...doc.nodes, node("far", "process", 9000, 0)] });
+  await toggle(page).click();
+  await card(page, "mid").click({ force: true });
+  const deep = list(page, /들어오는 연결/).getByRole("button", { name: /^deep/ });
+  await expect(deep).toContainText("inner");
+  await deep.click();
+  await expect(card(page, "deep")).toBeInViewport();
+  expect((await card(page, "deep").boundingBox())!.width).toBeGreaterThanOrEqual(150);
+});
