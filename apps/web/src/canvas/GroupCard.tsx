@@ -29,7 +29,7 @@ export const GroupCard = memo(function GroupCard({ id, data: { node, summary } }
           aria-label={`${node.label || "그룹"} ${summary ? "펼치기" : "접기"}`}
           onClick={(e) => {
             e.stopPropagation();
-            void toggleGroup(id);
+            toggleGroup(id);
           }}
           onDoubleClick={(e) => e.stopPropagation()}
         >

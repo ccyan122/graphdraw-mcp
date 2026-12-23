@@ -1,6 +1,6 @@
 import {
   applyTx, displaySize, GROUP_PADDING, growToFit, layoutOp, makeRoom,
-  type Layouter, type Op, type State, type Workflow,
+  type Op, type State, type Workflow,
 } from "@graph-draw/shared-schema";
 import { Refusal } from "./hub.ts";
 
@@ -11,11 +11,11 @@ const MIN_ROW = 312;
  * ops에 자리 배치를 덧붙인다. loose 노드는 같은 그룹의 기존 노드 아래에 줄지어 놓고,
  * 내용이 넘치는 그룹은 키우며, 커진 그룹과 겹치는 이웃은 밀어낸다.
  */
-export async function arrange(elk: Layouter, doc: Workflow, ops: Op[], loose: ReadonlySet<string>, touched: Iterable<string>): Promise<Op[]> {
+export function arrange(doc: Workflow, ops: Op[], loose: ReadonlySet<string>, touched: Iterable<string>): Op[] {
   const result = applyTx(doc, ops);
   if (!result.ok) throw new Refusal(result.code, result.message);
   const state: State = new Map(result.doc.nodes.map((n) => [n.id, n]));
-  const existing = new Set(doc.nodes.map((n) => n.id));
+  const before = new Map(doc.nodes.map((n) => [n.id, displaySize(n)]));
 
   const depth = (id: string | null) => {
     let n = 0;
@@ -34,11 +34,11 @@ export async function arrange(elk: Layouter, doc: Workflow, ops: Op[], loose: Re
   const grown: string[] = [];
   for (const container of [...containers].sort((a, b) => depth(b) - depth(a))) {
     placeBelow(state, container, loose);
-    if (container !== null && growToFit(state, container) && existing.has(container)) grown.push(container);
+    if (container !== null && growToFit(state, container) && before.has(container)) grown.push(container);
   }
   for (const id of grown) {
     const group = state.get(id)!;
-    if (group.type === "group" && !group.collapsed) await makeRoom(elk, state, id);
+    if (group.type === "group" && !group.collapsed) makeRoom(state, id, before.get(id)!);
   }
   return [...ops, ...layoutOp(result.doc, state)];
 }

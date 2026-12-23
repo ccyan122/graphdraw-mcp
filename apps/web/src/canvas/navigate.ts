@@ -95,7 +95,7 @@ export async function goToNode(id: string): Promise<void> {
     const collapsed = outermostCollapsed(state.doc.nodes, id);
     if (collapsed === null) break;
     if (collapsed === last) return; // 펼치지 못했다. 이유는 toggleGroup이 알렸다
-    await toggleGroup(collapsed);
+    toggleGroup(collapsed);
     last = collapsed;
   }
   syncFlow([id]);

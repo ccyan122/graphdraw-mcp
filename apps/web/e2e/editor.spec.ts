@@ -285,3 +285,24 @@ test("선택한 엣지의 끝점을 끌어 다른 노드로 옮긴다", async ({
   await expect(page.locator('.react-flow__edge[data-id="r"] .react-flow__edgeupdater')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("다른 그룹으로 가는 선은 흐리고, 끝 노드를 선택하면 진해진다", async ({ page }) => {
+  await open(page, {
+    nodes: [
+      node("g", "group", 0, 0, { size: { width: 560, height: 200 } }), node("a", "process", 24, 64, { parentId: "g" }),
+      node("b", "process", 320, 64, { parentId: "g" }), node("c", "process", 700, 64),
+    ],
+    edges: [edge({ id: "in", source: "a", target: "b" }), edge({ id: "out", source: "b", target: "c", label: "저장" })],
+  });
+  const faint = (id: string) => page.locator(`.react-flow__edge[data-id="${id}"] [data-faint]`);
+  await expect(faint("out")).toHaveCount(1);
+  await expect(faint("in")).toHaveCount(0);
+  await expect(faint("out")).toHaveCSS("opacity", "0.3");
+  await expect(page.locator(".link-label", { hasText: "저장" })).toHaveCSS("opacity", "1");
+  await card(page, "a").click();
+  await expect(faint("out")).toHaveCount(1);
+  await card(page, "c").click();
+  await expect(faint("out")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(faint("out")).toHaveCount(1);
+});

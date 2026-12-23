@@ -76,11 +76,11 @@ export function deleteSelected(cascade: boolean): void {
   if (bundles.length > 0 && ops.length === 0) notify("묶인 엣지는 그룹을 펼치거나 오른쪽 목록에서 하나씩 삭제할 수 있습니다.");
 }
 
-export async function toggleGroup(id: string): Promise<void> {
-  const group = getState().doc.nodes.find((n) => n.id === id);
+export function toggleGroup(id: string): void {
+  const { doc } = getState();
+  const group = doc.nodes.find((n) => n.id === id);
   if (group?.type !== "group") return;
-  if (!group.collapsed) dispatch([{ op: "node.update", id, patch: { collapsed: true } }]);
-  else await compute((doc) => expandGroup(elk, doc, id));
+  dispatch(group.collapsed ? expandGroup(doc, id) : [{ op: "node.update", id, patch: { collapsed: true } }]);
 }
 
 export async function autoLayout(groupId?: string): Promise<void> {

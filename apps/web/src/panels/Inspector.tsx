@@ -62,7 +62,7 @@ function NodeFields({ node }: { node: GraphNode }) {
       <CategoryPicker nodes={[node]} />
       {node.type === "group" ? (
         <>
-          <button type="button" className="button" onClick={() => void toggleGroup(node.id)}>{node.collapsed ? "펼치기" : "접기"}</button>
+          <button type="button" className="button" onClick={() => toggleGroup(node.id)}>{node.collapsed ? "펼치기" : "접기"}</button>
           {!node.collapsed && <button type="button" className="button" onClick={() => void autoLayout(node.id)}>내부 정렬</button>}
         </>
       ) : (

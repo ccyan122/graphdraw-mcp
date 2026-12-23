@@ -146,7 +146,7 @@ export function createMcpServer(workspace: Workspace): McpServer {
     const nodes = inputs.map(({ position, ...input }) => createNode({ ...defined(input), type: input.type, ...(position && { position }) }));
     const loose = new Set(nodes.filter((_, i) => !inputs[i]!.position).map((n) => n.id));
     return edit(`노드 ${nodes.length}개 추가`, target, (doc) =>
-      arrange(elk, doc, parentsFirst(nodes).map((node) => ({ op: "node.add", node })), loose, nodes.map((n) => n.id)),
+      arrange(doc, parentsFirst(nodes).map((node) => ({ op: "node.add", node })), loose, nodes.map((n) => n.id)),
     { ids: nodes.map((n) => n.id) });
   });
 
@@ -164,7 +164,7 @@ export function createMcpServer(workspace: Workspace): McpServer {
     if (Object.keys(defined(patch)).length > 0) ops.push({ op: "node.update", id, patch: defined(patch) });
     if (moves) ops.push({ op: "node.place", id, parentId: parent, position: position ?? node.position });
     if (!moves && !patch.size) return ops;
-    return arrange(elk, doc, ops, new Set(moves && !position ? [id] : []), [id]);
+    return arrange(doc, ops, new Set(moves && !position ? [id] : []), [id]);
   }));
 
   server.registerTool("delete_node", {
@@ -207,7 +207,7 @@ export function createMcpServer(workspace: Workspace): McpServer {
     const group = findGroup(doc, id);
     const next = collapsed ?? !group.collapsed;
     if (next === group.collapsed) return [];
-    return next ? [{ op: "node.update", id, patch: { collapsed: true } }] : expandGroup(elk, doc, id);
+    return next ? [{ op: "node.update", id, patch: { collapsed: true } }] : expandGroup(doc, id);
   }));
 
   server.registerTool("apply_auto_layout", {

@@ -7,10 +7,15 @@ import { Editable } from "./TextEditor.tsx";
 import type { FlowEdge, FlowNode } from "./toFlow.ts";
 
 export const LinkEdge = memo(function LinkEdge({ id, source, target, data, selected }: EdgeProps<FlowEdge>) {
-  const from = useBox(source);
-  const to = useBox(target);
+  const start = useInternalNode<FlowNode>(source);
+  const end = useInternalNode<FlowNode>(target);
+  const from = start ? boxOf(start) : null;
+  const to = end ? boxOf(end) : null;
   const editing = useStore((s) => (s.editing?.kind === "edge" && s.editing.id === id ? s.editing.field : null));
-  const dim = useStore((s) => s.lit !== null && !s.lit.has(id));
+  const lit = useStore((s) => s.lit?.has(id));
+  const dim = lit === false;
+  // 다른 그룹으로 가는 선은 여러 카드를 가로지르므로, 추적하거나 끝을 선택할 때만 진하게 그린다
+  const faint = lit === undefined && !selected && start?.parentId !== end?.parentId && !start?.selected && !end?.selected;
   const obstacles = useStore((s) => s.obstacles);
   const line = useRef<SVGGElement>(null);
   const geometry = from && to && data ? route(from, to, data.projected, data.labelAt, obstacles) : null;
@@ -37,7 +42,7 @@ export const LinkEdge = memo(function LinkEdge({ id, source, target, data, selec
 
   return (
     <>
-      <g ref={line} data-dim={dim || undefined}>
+      <g ref={line} data-dim={dim || undefined} data-faint={faint || undefined}>
         <BaseEdge
           path={path}
           className="link"
@@ -62,7 +67,7 @@ export const LinkEdge = memo(function LinkEdge({ id, source, target, data, selec
             }}
           >
             {single === null ? (
-              <span className="count" title="접힌 그룹으로 모인 연결">{projected.members.length}</span>
+              <span className="count" data-faint={faint || undefined} title="접힌 그룹으로 모인 연결">{projected.members.length}</span>
             ) : (
               <>
                 <Editable target={{ ...ref, field: "label" }} active={editing}>
@@ -82,11 +87,6 @@ export const LinkEdge = memo(function LinkEdge({ id, source, target, data, selec
     </>
   );
 });
-
-function useBox(id: string): Box | null {
-  const node = useInternalNode<FlowNode>(id);
-  return node ? boxOf(node) : null;
-}
 
 function boxOf(node: InternalNode<FlowNode>): Box {
   return {

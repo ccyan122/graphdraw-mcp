@@ -65,7 +65,7 @@ test("모든 그룹을 펼쳐도 형제가 겹치지 않는다", async () => {
   const methods = defs.filter((d) => d.kind === "function");
   let doc = await build({ defs, calls: methods.map((d, i) => ({ source: d.id, target: methods[(i * 7 + 3) % methods.length]!.id, guessed: false })) });
   for (let group; (group = projectGraph(doc).nodes.find((n) => n.summary)); ) {
-    const result = applyTx(doc, await expandGroup(elk, doc, group.node.id));
+    const result = applyTx(doc, expandGroup(doc, group.node.id));
     if (!result.ok) throw new Error(result.message);
     doc = result.doc;
   }

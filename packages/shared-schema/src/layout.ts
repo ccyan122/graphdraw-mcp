@@ -25,8 +25,8 @@ const LAYERED = (direction: Workflow["direction"]) => ({
 const PADDING = {
   "elk.padding": `[top=${GROUP_PADDING.top},left=${GROUP_PADDING.left},bottom=${GROUP_PADDING.bottom},right=${GROUP_PADDING.right}]`,
 };
-/** 현재 좌표를 입력으로 받아 겹치는 만큼만 벌린다 */
-const SPREAD = { "elk.algorithm": "sporeOverlap", "elk.spacing.nodeNode": "24" };
+/** 밀어낸 형제와의 간격 */
+const PUSH_GAP = 24;
 
 /** 전체 또는 그룹 하나의 내부를 정렬한다. 접힌 그룹 안의 좌표는 건드리지 않는다. */
 export async function layoutGraph(
@@ -84,8 +84,9 @@ export async function layoutGraph(
   };
   read(result);
   if (scope !== null) {
-    state.set(scope, { ...state.get(scope)!, size: ceilSize(result) });
-    await makeRoom(elk, state, scope);
+    const group = state.get(scope)!;
+    state.set(scope, { ...group, size: ceilSize(result) });
+    makeRoom(state, scope, displaySize(group));
   }
   return layoutOp(doc, state);
 }
@@ -94,14 +95,14 @@ export async function layoutGraph(
  * 그룹을 펼친다. 내부 배치는 그대로 두고, 형제와 겹칠 때만 형제를 밀어낸다.
  * 접는 동작은 주변을 움직이지 않으므로 node.update 하나로 충분하다.
  */
-export async function expandGroup(elk: Layouter, doc: Workflow, groupId: string): Promise<Op[]> {
+export function expandGroup(doc: Workflow, groupId: string): Op[] {
   const state = new Map(doc.nodes.map((n) => [n.id, n]));
   const group = requireGroup(state, groupId);
   if (!group.collapsed) return [];
   state.set(groupId, { ...group, collapsed: false });
   // 접혀 있는 동안 자식이 추가되어 저장된 크기를 넘었을 수 있다
   growToFit(state, groupId);
-  await makeRoom(elk, state, groupId);
+  makeRoom(state, groupId, COLLAPSED_SIZE);
   return [{ op: "node.update", id: groupId, patch: { collapsed: false } }, ...layoutOp(doc, state)];
 }
 
@@ -126,42 +127,35 @@ const structure = ({ nodes, edges }: Workflow) => JSON.stringify([
 
 export type State = Map<string, GraphNode>;
 
-/** 커진 그룹의 자리를 만든다. 부모도 커지면 한 단계씩 올라가며 반복한다. */
-export async function makeRoom(elk: Layouter, state: State, groupId: string): Promise<void> {
+/** 커진 그룹의 자리를 만든다. before는 커지기 전의 크기다. 부모도 커지면 한 단계씩 올라가며 반복한다. */
+export function makeRoom(state: State, groupId: string, before: Size): void {
   let id = groupId;
   while (true) {
-    const parentId: string | null = state.get(id)!.parentId;
-    const siblings = [...state.values()].filter((n) => n.parentId === parentId);
-    if (siblings.some((s) => s.id !== id && overlaps(state.get(id)!, s))) {
-      await spread(elk, state, siblings, id);
-    }
-    if (parentId === null || !growToFit(state, parentId)) return;
-    id = parentId;
+    const group = state.get(id)!;
+    const siblings = [...state.values()].filter((n) => n.parentId === group.parentId && n.id !== id);
+    if (siblings.some((s) => overlaps(group, s))) pushAway(state, group, siblings, before);
+    if (group.parentId === null) return;
+    before = state.get(group.parentId)!.size;
+    if (!growToFit(state, group.parentId)) return;
+    id = group.parentId;
   }
 }
 
-async function spread(elk: Layouter, state: State, siblings: GraphNode[], anchorId: string): Promise<void> {
-  const anchor = state.get(anchorId)!;
-  const result = await elk.layout({
-    id: "layout:root",
-    layoutOptions: SPREAD,
-    children: siblings.map((n) => ({ id: n.id, ...n.position, ...displaySize(n) })),
-  });
-  const boxes = result.children!;
-  const moved = boxes.find((b) => b.id === anchorId)!;
-  // 펼친 그룹의 좌상단을 원래 자리에 고정한다
-  let dx = anchor.position.x - moved.x!;
-  let dy = anchor.position.y - moved.y!;
-  if (anchor.parentId !== null) {
-    // 부모의 헤더와 왼쪽 여백을 침범하면 형제 전체를 함께 민다
-    dx += Math.max(0, GROUP_PADDING.left - Math.min(...boxes.map((b) => b.x! + dx)));
-    dy += Math.max(0, GROUP_PADDING.top - Math.min(...boxes.map((b) => b.y! + dy)));
-  }
-  for (const box of boxes) {
-    state.set(box.id, {
-      ...state.get(box.id)!,
-      position: { x: Math.round(box.x! + dx), y: Math.round(box.y! + dy) },
-    });
+/** 커진 그룹은 제자리에 두고, 원래 오른쪽에 있던 형제는 오른쪽으로, 나머지는 아래로만 민다. */
+function pushAway(state: State, group: GraphNode, siblings: GraphNode[], before: Size): void {
+  const right = siblings.filter((s) => s.position.x >= group.position.x + before.width);
+  const blocked = right.filter((s) => overlaps(group, s)).map((s) => s.position.x);
+  // 세로줄이 흐트러지지 않도록 오른쪽 형제는 모두 같은 거리만큼 민다
+  const shift = blocked.length > 0 ? group.position.x + displaySize(group).width + PUSH_GAP - Math.min(...blocked) : 0;
+  for (const s of right) state.set(s.id, { ...s, position: { ...s.position, x: s.position.x + shift } });
+
+  const placed = [group];
+  for (let node of siblings.map((s) => state.get(s.id)!).sort((a, b) => a.position.y - b.position.y)) {
+    for (let hit; (hit = placed.find((p) => overlaps(p, node))); ) {
+      node = { ...node, position: { ...node.position, y: hit.position.y + displaySize(hit).height + PUSH_GAP } };
+    }
+    placed.push(node);
+    state.set(node.id, node);
   }
 }
 

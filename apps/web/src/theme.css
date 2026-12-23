@@ -210,7 +210,8 @@
 
   /* 연결 추적에서 무관한 항목 */
   [data-dim] { opacity: 0.2; }
-  :focus-visible > [data-dim], :focus-visible > * > [data-dim] { opacity: 1; }
+  [data-faint] { opacity: 0.3; }
+  :focus-visible > :is([data-dim], [data-faint]), :focus-visible > * > [data-dim] { opacity: 1; }
 
   /* 패널 ---------------------------------------------------------------- */
   .panel { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); }
