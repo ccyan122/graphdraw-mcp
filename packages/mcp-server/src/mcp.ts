@@ -115,7 +115,7 @@ export function createMcpServer(workspace: Workspace): McpServer {
   }, ({ tabId }) => reply(async () => ({ tabId: await workspace.goto(tabId) })));
 
   server.registerTool("close_tab", {
-    description: "탭을 닫는다. 문서 파일은 지우지 않으므로 goto_tab으로 다시 열 수 있다. 마지막 탭을 닫으면 빈 탭이 생긴다.",
+    description: "탭을 닫는다. 문서 파일은 지우지 않으므로 goto_tab으로 다시 열 수 있다. 마지막 탭을 닫으면 빈 탭이 생기고, 이미 빈 탭이면 닫히지 않는다.",
     inputSchema: z.strictObject(tab),
     annotations: write,
   }, ({ tabId }) => reply(async () => {

@@ -50,5 +50,22 @@ export function fit(node: Pick<GraphNode, "label" | "subtext" | "tags"> & { type
 /** 한글과 한자는 라틴 문자의 약 두 배 폭으로 센다 */
 const columns = (text: string) => [...text].reduce((n, c) => n + (c > "\u1100" ? 2 : 1), 0);
 
-const estimateLines = (text: string, perLine: number) =>
-  text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(columns(line) / Math.max(1, perLine))), 0);
+/** theme.css처럼 띄어쓰기에서 줄을 바꾸고, 한 줄보다 긴 단어만 중간에서 자른다 */
+function estimateLines(text: string, perLine: number): number {
+  const max = Math.max(1, perLine);
+  let lines = 0;
+  for (const paragraph of text.split("\n")) {
+    lines++;
+    let used = 0;
+    for (const word of paragraph.split(" ")) {
+      const width = columns(word);
+      if (used > 0 && used + 1 + width > max) {
+        lines++;
+        used = 0;
+      }
+      used += width + (used > 0 ? 1 : 0);
+      for (; used > max; used -= max) lines++;
+    }
+  }
+  return lines;
+}

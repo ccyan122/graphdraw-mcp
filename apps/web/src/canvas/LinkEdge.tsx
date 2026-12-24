@@ -56,7 +56,8 @@ export const LinkEdge = memo(function LinkEdge({ id, source, target, data, selec
           <div
             className="link-label nodrag nopan"
             data-selected={selected || undefined}
-            data-open={open || undefined}
+            data-id={id}
+            data-open={(open && single !== null) || undefined}
             data-dim={dim || undefined}
             style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
             onClick={() => syncFlow([id])}

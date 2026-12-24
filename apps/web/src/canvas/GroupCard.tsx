@@ -42,7 +42,7 @@ export const GroupCard = memo(function GroupCard({ id, data: { node, summary } }
           <Editable target={{ ...target, field: "subtext" }} active={editing}>
             {node.subtext && (!summary || open) && <p className="subtext" data-field="subtext">{node.subtext}</p>}
           </Editable>
-          {summary && <p className="summary">노드 {summary.hiddenNodes}{summary.hiddenEdges > 0 && ` · 내부 연결 ${summary.hiddenEdges}`}</p>}
+          {summary && <p className="summary">노드 {summary.hiddenNodes}{summary.hiddenEdges > 0 && `, 내부 연결 ${summary.hiddenEdges}`}</p>}
           <Editable target={{ ...target, field: "tags" }} active={editing}>
             {(!summary || open) && <Tags tags={open ? node.tags : node.tags.slice(0, 2)} hidden={open ? 0 : Math.max(0, node.tags.length - 2)} />}
           </Editable>

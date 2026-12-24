@@ -41,6 +41,10 @@ interface State extends Replica {
 
   dragging: ReadonlySet<string>;
   dropTargetId: string | null;
+  /** 배치를 계산하는 중 */
+  busy: boolean;
+  /** 노드 검색창이 열려 있다 */
+  searching: boolean;
   editing: Editing | null;
   theme: Theme;
   grid: Grid;
@@ -70,6 +74,8 @@ export const useStore = create<State>()(() => ({
   lit: null,
   dragging: NOBODY,
   dropTargetId: null,
+  busy: false,
+  searching: false,
   editing: null,
   theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
   grid: localStorage.getItem("graph-draw:grid") === "lines" ? "lines" : "dots",
@@ -152,7 +158,7 @@ export function switchTo(replica: Replica): void {
   const kept = tabId === replica.tabId ? undefined : histories.get(replica.tabId!);
   setState({
     past: kept?.past ?? [], future: kept?.future ?? [],
-    editing: null, dragging: NOBODY, dropTargetId: null, canvasKey: canvasKey + 1,
+    editing: null, searching: false, dragging: NOBODY, dropTargetId: null, canvasKey: canvasKey + 1,
   });
   adopt(replica, []);
 }
@@ -185,14 +191,17 @@ export function setTracing(patch: Partial<Pick<State, "tracing" | "traceDepth">>
 export function toggleTracing(): void {
   const { tracing, soloId } = getState();
   setTracing({ tracing: !tracing });
-  if (!tracing && soloId === null) notify("노드를 하나 선택하면 연결을 추적합니다.");
+  if (!tracing && soloId === null) notify(TRACE_HINT);
 }
+
+const TRACE_HINT = "노드를 하나 선택하면 연결을 추적합니다.";
 
 let traced: readonly unknown[] = [];
 
 /** 드래그 중에는 setFlow가 매 프레임 불리므로 입력이 바뀌었을 때만 다시 계산한다 */
 function retrace(): void {
-  const { doc, soloId, tracing, traceDepth, edges, trace: old } = getState();
+  const { doc, soloId, tracing, traceDepth, edges, trace: old, toast } = getState();
+  if (toast?.text === TRACE_HINT && (!tracing || soloId !== null)) setState({ toast: null });
   if (!tracing || soloId === null) {
     traced = [];
     if (old) setState({ trace: null, lit: null });

@@ -20,7 +20,8 @@ export const NodeCard = memo(function NodeCard({ id, data: { node }, selected, d
   const body = useRef<HTMLDivElement>(null);
   // 내용이 잘린 것을 확인한 노드. 내용이 바뀌면 객체도 바뀌므로 줄인 상태에서 다시 확인한다
   const [clipped, setClipped] = useState<GraphNode | null>(null);
-  const open = editing !== null || (solo && !dragging && clipped === node);
+  const [resizing, setResizing] = useState(false);
+  const open = editing !== null || (solo && !dragging && !resizing && clipped === node);
   useLayoutEffect(() => {
     if (solo && !dragging && !open && isClipped(body.current!)) setClipped(node);
   }, [solo, dragging, open, node, size.width, size.height]);
@@ -29,16 +30,20 @@ export const NodeCard = memo(function NodeCard({ id, data: { node }, selected, d
   useLayoutEffect(() => {
     if (!open) return;
     const element = body.current!;
-    const observer = new ResizeObserver(() => setGrown(element.offsetHeight));
+    const measure = () => {
+      setGrown(element.offsetHeight);
+      if (element.offsetHeight > size.height + 1) setClipped(node);
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
-    setGrown(element.offsetHeight);
+    measure();
     return () => observer.disconnect();
-  }, [open]);
+  }, [open, node, size.height]);
 
-  // 마름모는 세로로 늘려도 글자 자리가 거의 늘지 않아, 펼칠 때는 사각형으로 바꾼다
-  const type = open && node.type === "decision" ? "process" : node.type;
+  // 마름모는 세로로 늘려도 글자 자리가 거의 늘지 않아, 내용이 넘칠 때만 사각형으로 바꾼다
+  const type = open && clipped === node && node.type === "decision" ? "process" : node.type;
   const shape: Size = open
-    ? { width: Math.max(size.width, 220), height: Math.max(size.height, grown) }
+    ? { width: type === "decision" ? size.width : Math.max(size.width, 220), height: Math.max(size.height, grown) }
     : size;
   const pad = insets(type, size);
   const lines = fit(node, size);
@@ -69,8 +74,17 @@ export const NodeCard = memo(function NodeCard({ id, data: { node }, selected, d
         </div>
         <CategoryIcon category={node.category} className="card-icon" />
         <Ports />
+        {selected && solo && editing === null && (
+          <Resizer
+            min={{ width: 100, height: 48 }}
+            onStart={() => setResizing(true)}
+            onEnd={(next) => {
+              setResizing(false);
+              resizeNode(id, next);
+            }}
+          />
+        )}
       </div>
-      {selected && solo && !open && <Resizer min={{ width: 100, height: 48 }} onEnd={(next) => resizeNode(id, next)} />}
     </div>
   );
 });

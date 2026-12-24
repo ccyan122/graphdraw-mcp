@@ -118,7 +118,7 @@ test("그룹에 넣고, 접고, 펼치고, 빼낸다. 놓는 순간 튀지 않�
 
   await page.getByRole("button", { name: "g 접기" }).click();
   await expect(card(page, "a")).toHaveCount(0);
-  await expect(card(page, "g")).toContainText("노드 2 · 내부 연결 1");
+  await expect(card(page, "g")).toContainText("노드 2, 내부 연결 1");
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
   await expect(page.locator(".link-label .count")).toHaveText("2");
   await page.screenshot({ path: "e2e/.output/collapsed.png" });
@@ -209,7 +209,7 @@ test("방향키 이동, 삭제, 묶인 연결, 크기 조절, 자동 정렬", as
   await page.getByRole("button", { name: "y에서 b 연결 삭제" }).click();
   await expect(page.locator(".link-label")).toHaveText("one");
 
-  await page.getByRole("button", { name: "자동 정렬" }).click();
+  await page.getByRole("button", { name: "자동 정렬", exact: true }).click();
   await expect.poll(async () => byId(await saved(page), "b").position.x).not.toBe(moved);
 
   await page.keyboard.press("Escape");

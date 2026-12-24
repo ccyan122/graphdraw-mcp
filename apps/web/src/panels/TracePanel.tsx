@@ -42,7 +42,7 @@ function Links({ title, found, byId }: { title: string; found: TracedNode[]; byI
             <li key={id}>
               <button type="button" className="trace-link" onClick={() => void goToNode(id)}>
                 <span className="min-w-0 flex-1 break-words">{label}{parent && <span className="block text-[11px] text-muted">{parent}</span>}</span>
-                <span className="shrink-0 text-muted">{guessed && "추정 · "}{step}단계</span>
+                <span className="shrink-0 text-muted">{guessed && "추정, "}{step}단계</span>
               </button>
             </li>
           ))}

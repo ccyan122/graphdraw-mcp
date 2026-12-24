@@ -94,13 +94,14 @@ export class Workspace {
     });
   }
 
-  /** 목록에서만 빼고 파일은 남긴다. 마지막 탭을 닫으면 빈 탭을 만든다 */
+  /** 목록에서만 빼고 파일은 남긴다. 마지막 탭을 닫으면 빈 탭을 만들되, 이미 비어 있으면 그대로 둔다 */
   close(tabId?: string): Promise<string> {
     return this.#change(async ({ active, opened }) => {
-      const target = this.hub(tabId).tabId;
+      const { tabId: target, doc } = this.hub(tabId);
       const index = opened.indexOf(target);
       if (index === -1) return { active, opened };
       const rest = opened.toSpliced(index, 1);
+      if (rest.length === 0 && doc.nodes.length === 0) return { active, opened };
       if (rest.length === 0) rest.push(await this.#createFile(createWorkflow()));
       return { active: active === target ? (rest[index] ?? rest.at(-1)!) : active, opened: rest };
     });

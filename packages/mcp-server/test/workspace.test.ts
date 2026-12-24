@@ -52,8 +52,9 @@ test("열린 탭의 순서와 활성 탭이 다시 시작해도 이어진다", a
   expect((await readdir(dir)).sort()).toEqual(["a.json", "b.json", "c.json", LIST]);
 });
 
-test("활성 탭을 닫으면 이웃 탭으로, 마지막 탭을 닫으면 빈 탭으로 옮긴다", async () => {
+test("활성 탭을 닫으면 이웃 탭으로, 마지막 탭을 닫으면 빈 탭으로 옮긴다. 빈 탭만 남으면 그대로 둔다", async () => {
   await put("a", "b", "c");
+  await writeFile(join(dir, "a.json"), JSON.stringify(createWorkflow({ nodes: [createNode({ type: "note" })] })));
   const workspace = await Workspace.open(dir);
   await workspace.goto("b");
   expect(await workspace.close()).toBe("c");
@@ -62,6 +63,8 @@ test("활성 탭을 닫으면 이웃 탭으로, 마지막 탭을 닫으면 빈 �
   expect(["a", "b", "c"]).not.toContain(fresh);
   expect(opened(workspace)).toEqual([fresh]);
   expect(await workspace.close("a")).toBe(fresh); // 이미 닫힌 탭
+  expect(await workspace.close()).toBe(fresh);
+  expect(workspace.tabs.items).toHaveLength(4);
 });
 
 test("목록이 깨졌거나 없는 문서를 가리켜도 시작한다", async () => {

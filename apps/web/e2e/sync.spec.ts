@@ -301,6 +301,35 @@ test("탭을 만들고 옮기고 닫고 다시 열며, 실행 취소는 탭마�
   expect(errors).toEqual([]);
 });
 
+test("복사한 노드를 다른 그래프 탭에 붙여 넣는다", async ({ page, hub }) => {
+  await hub.open(page);
+  await online(page);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+c");
+  await tabBar(page).getByRole("button", { name: "새 그래프" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  await page.keyboard.press("Control+v");
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+  await expect.poll(() => [hub.doc.nodes.length, hub.doc.edges.length]).toEqual([3, 1]);
+});
+
+test("마지막 빈 탭은 닫을 수 없고, 연결이 끊기면 탭 버튼이 이유를 알려 준다", async ({ page, hub }) => {
+  await hub.open(page);
+  await online(page);
+  const close = tabBar(page).getByRole("button", { name: /닫기$/ });
+  await close.click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  await expect(close).toBeDisabled();
+  await page.getByRole("button", { name: "메모 추가" }).click();
+  await expect(close).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await hub.server.close();
+  await offline(page);
+  await expect(close).toBeDisabled();
+  await expect(tabBar(page).locator(".doc-open")).toHaveAttribute("title", /허브에 연결되면/);
+  await hub.start();
+});
+
 test("입력하거나 끄는 중에 Claude가 탭을 바꿔도, 같은 id의 노드가 있는 새 탭은 그대로다", async ({ page, hub }) => {
   const second = await hub.server.workspace.create(createWorkflow({ title: "둘째", nodes }));
   await hub.tool("goto_tab", { tabId: "main" });

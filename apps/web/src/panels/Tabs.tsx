@@ -29,7 +29,7 @@ export function TabBar() {
     <nav aria-label="열린 탭" className="flex shrink-0 items-center gap-1 border-b border-line bg-(--surface) px-2 py-1">
       <ul className="flex min-w-0 gap-1 overflow-x-auto">
         {tabs.items.filter((tab) => tab.opened).map((tab) => (
-          <li key={tab.tabId} className="w-40 min-w-24 shrink"><Item tab={tab} active={tab.tabId === tabs.active} /></li>
+          <li key={tab.tabId} className="max-w-60 min-w-24 shrink"><Item tab={tab} active={tab.tabId === tabs.active} /></li>
         ))}
       </ul>
       <NewTab />
@@ -39,13 +39,15 @@ export function TabBar() {
 
 function Item({ tab: { tabId, title, opened }, active }: { tab: Tab; active: boolean }) {
   const online = useStore((s) => s.sync === "online");
+  // 마지막 빈 탭은 닫아도 다시 빈 탭이 된다
+  const last = useStore((s) => s.doc.nodes.length === 0 && s.tabs!.items.filter((tab) => tab.opened).length === 1);
   return (
     <div className="doc-item" data-opened={opened || undefined} data-active={active || undefined}>
-      <button type="button" className="doc-open" title={title} aria-current={active || undefined} disabled={!online} onClick={() => { if (!active) goToTab(tabId); }}>
+      <button type="button" className="doc-open" title={online ? title : `${title}\n허브에 연결되면 탭을 바꿀 수 있습니다`} aria-current={active || undefined} disabled={!online} onClick={() => { if (!active) goToTab(tabId); }}>
         {title}
       </button>
       {opened && (
-        <button type="button" className="doc-close" aria-label={`${title} 닫기`} title="닫기" disabled={!online} onClick={() => closeTab(tabId)}>
+        <button type="button" className="doc-close" aria-label={`${title} 닫기`} title={last ? "마지막 빈 탭은 닫을 수 없습니다" : "닫기"} disabled={!online || last} onClick={() => closeTab(tabId)}>
           <X size={13} aria-hidden />
         </button>
       )}

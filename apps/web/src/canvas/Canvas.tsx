@@ -1,5 +1,5 @@
-import type { GraphNode } from "@graph-draw/shared-schema";
-import { Background, BackgroundVariant, ConnectionMode, ReactFlow, type OnNodeDrag } from "@xyflow/react";
+import { Side, type GraphNode } from "@graph-draw/shared-schema";
+import { Background, BackgroundVariant, ConnectionMode, ReactFlow, type Connection, type OnNodeDrag } from "@xyflow/react";
 import { addNode, connect, setFlowInstance } from "../actions.ts";
 import { dispatch, setDragging, setEditing, setFlow, useStore, type TextField } from "../store.ts";
 import { GroupCard } from "./GroupCard.tsx";
@@ -41,6 +41,15 @@ function onDragStop(nodes: FlowNode[]) {
 
 const onNodeDrag: OnNodeDrag<FlowNode> = (_, node, nodes) => onDrag(node, nodes);
 
+let movedEnd: "source" | "target" = "target";
+
+/** 끝점을 같은 노드의 다른 점으로 옮기면 그 면에 고정한다. 새 연결과 다른 노드로 옮긴 연결은 면을 자동으로 고른다 */
+function reconnectPatch(edge: FlowEdge, { source, target, sourceHandle, targetHandle }: Connection) {
+  const sameNode = edge.source === source && edge.target === target;
+  const side = Side.safeParse(movedEnd === "source" ? sourceHandle : targetHandle);
+  return { source, target, ...(sameNode && side.success && { [`${movedEnd}Side`]: side.data }) };
+}
+
 export function Canvas() {
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
@@ -69,8 +78,14 @@ export function Canvas() {
       onSelectionDrag={(_, dragged) => onDrag(dragged[0]!, dragged)}
       onSelectionDragStop={(_, dragged) => onDragStop(dragged)}
       onConnect={({ source, target }) => connect(source, target)}
-      onReconnect={(edge, { source, target }) => dispatch([{ op: "edge.update", id: edge.id, patch: { source, target } }], [edge.id])}
-      onNodeDoubleClick={(e, node) => setEditing({ kind: "node", id: node.id, field: fieldAt(e.target) })}
+      onReconnectStart={(_, __, fixedEnd) => { movedEnd = fixedEnd === "source" ? "target" : "source"; }}
+      onReconnect={(edge, connection) => dispatch([{ op: "edge.update", id: edge.id, patch: reconnectPatch(edge, connection) }], [edge.id])}
+      onNodeDoubleClick={(e, node) => {
+        // 펼친 그룹의 본문은 빈 캔버스처럼 다룬다
+        const inBody = node.type === "container" && !node.data.summary && !(e.target as Element).closest("header");
+        if (inBody) addNode("process", { x: e.clientX, y: e.clientY });
+        else setEditing({ kind: "node", id: node.id, field: fieldAt(e.target) });
+      }}
       onEdgeDoubleClick={(_, edge) => {
         if (edge.data!.projected.members.length === 1) setEditing({ kind: "edge", id: edge.id, field: "label" });
       }}

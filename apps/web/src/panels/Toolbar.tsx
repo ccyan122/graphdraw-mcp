@@ -1,7 +1,7 @@
 import type { GraphNode } from "@graph-draw/shared-schema";
 import {
-  Cylinder, Diamond, FolderOpen, Grid3x3, Group, Hexagon, Maximize, Moon, MoveDown, MoveRight,
-  Network, Redo2, Save, Square, StickyNote, Sun, Undo2, Waypoints, type LucideIcon,
+  Cylinder, Diamond, FolderOpen, Grid3x3, Group, Hexagon, LoaderCircle, Maximize, Moon, MoveDown, MoveRight,
+  Network, Redo2, Save, Search, Square, StickyNote, Sun, Undo2, Waypoints, type LucideIcon,
 } from "lucide-react";
 import { useRef } from "react";
 import { addNode, autoLayout, fitView, NODE_NAMES, openFile, saveFile } from "../actions.ts";
@@ -20,6 +20,7 @@ export function Toolbar() {
   const theme = useStore((s) => s.theme);
   const grid = useStore((s) => s.grid);
   const tracing = useStore((s) => s.tracing);
+  const busy = useStore((s) => s.busy);
   const file = useRef<HTMLInputElement>(null);
 
   return (
@@ -42,12 +43,13 @@ export function Toolbar() {
       <Tool label="다시 실행 (Ctrl+Shift+Z)" Icon={Redo2} onClick={redo} disabled={!canRedo} />
       <Divider />
       <Tool label="연결 추적 (T)" Icon={Waypoints} aria-pressed={tracing} onClick={toggleTracing} />
-      <Tool label="자동 정렬" Icon={Network} onClick={() => void autoLayout()} />
+      <Tool label={busy ? "정렬하는 중" : "자동 정렬"} Icon={busy ? LoaderCircle : Network} aria-busy={busy} disabled={busy} onClick={() => void autoLayout()} />
       <Tool
-        label={direction === "RIGHT" ? "정렬 방향: 오른쪽" : "정렬 방향: 아래"}
+        label={direction === "RIGHT" ? "자동 정렬 방향: 오른쪽" : "자동 정렬 방향: 아래"}
         Icon={direction === "RIGHT" ? MoveRight : MoveDown}
         onClick={() => dispatch([{ op: "doc.update", patch: { direction: direction === "RIGHT" ? "DOWN" : "RIGHT" } }])}
       />
+      <Tool label="노드 검색 (Ctrl+K)" Icon={Search} onClick={() => useStore.setState({ searching: true })} />
       <Tool label="화면에 맞추기" Icon={Maximize} onClick={fitView} />
       <Divider />
       <Tool label={grid === "dots" ? "블루프린트 격자로 바꾸기" : "점 격자로 바꾸기"} Icon={Grid3x3} onClick={() => setGrid(grid === "dots" ? "lines" : "dots")} />

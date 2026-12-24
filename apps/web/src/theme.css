@@ -66,6 +66,8 @@
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
 
+@keyframes spin { to { transform: rotate(1turn); } }
+
 @layer components {
   .react-flow {
     --xy-background-color: var(--canvas);
@@ -95,7 +97,7 @@
   /* 글자 ---------------------------------------------------------------- */
   .label { font-size: 13px; line-height: 18px; font-weight: 600; }
   .subtext { font-size: 11px; line-height: 15px; color: var(--muted); }
-  .label, .subtext { max-width: 100%; white-space: pre-line; overflow-wrap: anywhere; }
+  .label, .subtext { max-width: 100%; white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere; }
   [data-clamp] { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; flex-shrink: 0; }
   .tags { display: flex; gap: 4px; justify-content: center; max-width: 100%; }
   .tags li {
@@ -217,15 +219,19 @@
   .panel { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); }
   .tool { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 5px; transition: background 150ms; }
   .tool:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .tool[aria-busy="true"] svg { animation: spin 1s linear infinite; }
   .tool:disabled { opacity: 0.35; cursor: default; }
   .tool[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
   .button {
     display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 12px;
     border: 1px solid var(--line); border-radius: 5px; font-size: 12px; color: var(--ink); background: var(--surface);
   }
-  .button:hover { border-color: var(--muted); }
+  .button:hover:not(:disabled) { border-color: var(--muted); }
+  .button:disabled { opacity: 0.5; cursor: default; }
   .button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   .trace-link { display: flex; width: 100%; gap: 8px; padding: 4px 6px; border-radius: 4px; text-align: left; }
+  .trace-link[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .search-input { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); }
   .trace-link:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
   .button.danger { color: var(--danger); }
   .field { display: grid; gap: 4px; font-size: 11px; color: var(--muted); }
@@ -245,12 +251,12 @@
   .doc-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
   .doc-item[data-opened] { color: var(--ink); }
   .doc-item[data-active] { font-weight: 600; background: color-mix(in srgb, var(--accent) 14%, transparent); }
-  .doc-item > button:disabled { cursor: default; }
+  .doc-item > button:disabled { opacity: 0.45; cursor: default; }
   .doc-item > .doc-open { flex: 1; min-width: 0; height: 30px; padding: 0 8px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
   .doc-item > .doc-close { display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; flex-shrink: 0; border-radius: 4px; }
   .doc-item > .doc-close:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 12%, transparent); }
 
   @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; }
+    * { transition: none !important; animation: none !important; }
   }
 }

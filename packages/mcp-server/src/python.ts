@@ -75,7 +75,7 @@ export async function buildMap(elk: Layouter, analysis: Analysis, { root, title 
   }
   nodes.set("", createNode({
     id: "import-info", type: "note", label: "분석 정보", size: { width: 320, height: 176 },
-    subtext: `${root}\n${new Date().toLocaleString("ko-KR")} · 파일 ${analysis.files}개\n점선은 이름만 일치하는 추정 호출입니다. 재정의한 메서드, 콜백, 동적 호출은 빠질 수 있습니다.`,
+    subtext: `${root}\n${new Date().toLocaleString("ko-KR")}, 파일 ${analysis.files}개\n점선은 이름만 일치하는 추정 호출입니다. 재정의한 메서드, 콜백, 동적 호출은 빠질 수 있습니다.`,
   }));
 
   const parentOf = new Map([...nodes.values()].map((n) => [n.id, n.parentId]));

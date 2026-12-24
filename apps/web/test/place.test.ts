@@ -1,6 +1,6 @@
 import { applyTx, createEdge, createNode, projectGraph, createWorkflow, type GraphNode } from "@graph-draw/shared-schema";
 import { expect, test } from "vitest";
-import { absolutePosition, placeOps } from "../src/canvas/place.ts";
+import { absolutePosition, copyNodes, pasteOps, placeOps } from "../src/canvas/place.ts";
 import { anchor, facingSides, route, type Box } from "../src/canvas/route.ts";
 import { fit } from "../src/canvas/fit.ts";
 
@@ -91,4 +91,57 @@ test("기본 크기의 노드에 라벨, 설명, 태그가 모두 보인다", ()
     expect(fit(n, n.size), type).toMatchObject({ tags: 1 });
     expect(fit(n, n.size).subtextLines, type).toBeGreaterThan(0);
   }
+});
+
+test("그룹을 붙여 넣으면 자손과 내부 엣지만 새 ID로 들어가고, 원본은 그대로다", () => {
+  const nodes = [
+    node("a", "process", 24, 64, "h"), node("h", "group", 24, 64, "g", { collapsed: true }), node("g", "group", 0, 0),
+    node("b", "process", 24, 400, "g"), node("out", "process", 900, 0),
+  ];
+  const doc = createWorkflow({ nodes, edges: [createEdge({ source: "a", target: "b", label: "안" }), createEdge({ source: "b", target: "out" })] });
+  const { ops, roots: copies } = pasteOps(doc, copyNodes(doc, ["a", "g"]), { x: 24, y: 24 });
+  const result = applyTx(doc, ops);
+  if (!result.ok) throw new Error(result.message);
+  const added = result.doc.nodes.slice(5);
+  expect(result.doc.nodes.slice(0, 5)).toEqual(nodes);
+  expect(added).toHaveLength(4);
+  expect(copies).toEqual([added.find((n) => n.parentId === null)!.id]);
+  expect(added.find((n) => n.id === copies[0])!.position).toEqual({ x: 24, y: 24 });
+  expect(added.find((n) => n.position.y === 400)!.parentId).toBe(copies[0]);
+  const [inner, ...rest] = result.doc.edges.slice(2);
+  expect(rest).toEqual([]);
+  expect(inner!.label).toBe("안");
+  expect(added.map((n) => n.id)).toEqual(expect.arrayContaining([inner!.source, inner!.target]));
+});
+
+test("그룹 안의 노드를 붙여 넣으면 같은 그룹에 들어가고 넘치는 만큼 그룹이 커진다", () => {
+  const doc = createWorkflow({ nodes: [node("g", "group", 0, 0), node("a", "process", 136, 144, "g")] });
+  const result = applyTx(doc, pasteOps(doc, copyNodes(doc, ["a"]), { x: 24, y: 24 }).ops);
+  if (!result.ok) throw new Error(result.message);
+  expect(result.doc.nodes[0]!.size).toEqual({ width: 160 + 200 + 24, height: 168 + 72 + 24 });
+  expect(result.doc.nodes[2]).toMatchObject({ parentId: "g", position: { x: 160, y: 168 } });
+});
+
+test("안쪽 그룹은 원본을 잘라냈어도 바깥 그룹에, 빈 문서에서는 최상위에 붙는다", () => {
+  const doc = createWorkflow({ nodes: [node("o", "group", 100, 100, null, { size: { width: 900, height: 700 } }), node("g", "group", 50, 80, "o"), node("a", "process", 30, 70, "g")] });
+  const copied = copyNodes(doc, ["g"]);
+  const added = (into: typeof doc) => {
+    const { ops, roots } = pasteOps(into, copied, { x: 24, y: 24 });
+    const result = applyTx(into, ops);
+    if (!result.ok) throw new Error(result.message);
+    return result.doc.nodes.find((n) => n.id === roots[0])!;
+  };
+  expect(added(doc)).toMatchObject({ parentId: "o", position: { x: 74, y: 104 } });
+  expect(added({ ...doc, nodes: doc.nodes.slice(0, 1) })).toMatchObject({ parentId: "o", position: { x: 74, y: 104 } });
+  expect(added(createWorkflow())).toMatchObject({ parentId: null, position: { x: 174, y: 204 } });
+});
+
+test("줄 수는 어절 단위로 세고, 긴 단어만 중간에서 나눈다", () => {
+  const lines = (label: string) => {
+    const size = { width: 128, height: 400 }; // 한 줄에 라틴 문자 12칸
+    return (400 - 16 - fit({ type: "process", label, subtext: "s", tags: [] }, size).subtextLines * 15) / 18;
+  };
+  expect(Math.floor(lines("가나다라 마바사"))).toBe(2); // 글자 수로는 15칸
+  expect(Math.floor(lines("가나 다라 마"))).toBe(1);
+  expect(Math.floor(lines("abcdefghijklmnopqrstuvwxyz"))).toBe(3);
 });

@@ -110,7 +110,7 @@ function receive(message: ServerMessage): void {
     resent?.ids.delete(message.txId);
     if (message.tabId !== state.tabId) {
       const title = state.tabs?.items.find((tab) => tab.tabId === message.tabId)?.title;
-      if (message.origin.kind === "mcp" && !state.toast?.action) notify(`Claude: ${message.label} · "${title}" 탭`);
+      if (message.origin.kind === "mcp" && !state.toast?.action) notify(`Claude: ${message.label} ("${title}" 탭)`);
       return;
     }
     const next = onApplied(state, message);

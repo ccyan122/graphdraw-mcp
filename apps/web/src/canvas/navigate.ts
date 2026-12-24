@@ -54,10 +54,10 @@ function selectNext(step: 1 | -1): boolean {
   if (indexes.length === 0) return false;
   const from = step === 1 ? indexes.at(-1)! : indexes[0]!;
   const { id } = order[(from + step + order.length) % order.length]!;
-  syncFlow([id]);
-  document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)?.focus({ preventScroll: true });
   const flow = flowInstance();
   if (flow) reveal(flow, id);
+  syncFlow([id]);
+  document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)?.focus({ preventScroll: true });
   return true;
 }
 
@@ -98,10 +98,10 @@ export async function goToNode(id: string): Promise<void> {
     toggleGroup(collapsed);
     last = collapsed;
   }
-  syncFlow([id]);
   const flow = flowInstance();
   const { x, y } = centerOf(id);
   if (flow) void flow.setCenter(x, y, { zoom: Math.max(flow.getZoom(), READABLE_ZOOM) });
+  syncFlow([id]); // 속성 패널이 옮긴 화면을 보고 자리를 고르도록 마지막에 선택한다
 }
 
 function outermostCollapsed(nodes: readonly GraphNode[], id: string): string | null {
