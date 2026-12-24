@@ -91,6 +91,20 @@ test("좌표 없이 거듭 추가해도 겹치지 않고, 커진 그룹은 이�
   expect(problems()).toEqual([]);
 });
 
+test("중첩 그룹이 함께 커져도 바깥의 오른쪽 이웃은 오른쪽으로 밀린다", async () => {
+  await call("add_node", { nodes: [
+    { id: "outer", type: "group", label: "o", position: { x: 0, y: 0 }, size: { width: 400, height: 300 } },
+    { id: "inner", type: "group", label: "i", parentId: "outer", position: { x: 24, y: 64 }, size: { width: 200, height: 200 } },
+    { id: "mid", type: "process", label: "m", parentId: "outer", position: { x: 240, y: 100 }, size: { width: 100, height: 60 } },
+    { id: "right", type: "process", label: "r", position: { x: 424, y: 50 }, size: { width: 100, height: 60 } },
+  ] });
+  await call("add_node", { nodes: [{ id: "wide", type: "process", label: "w", parentId: "inner", position: { x: 24, y: 64 }, size: { width: 400, height: 60 } }] });
+  expect(problems()).toEqual([]);
+  expect(node("mid").position.y).toBe(100);
+  expect(node("right").position.y).toBe(50);
+  expect(node("right").position.x).toBeGreaterThan(424);
+});
+
 test("노드와 엣지를 고치고 지운다", async () => {
   await call("add_node", { nodes: [{ id: "g", type: "group", label: "g" }, { id: "a", type: "process", label: "a", subtext: "그대로" }, { id: "b", type: "process", label: "b" }] });
   await call("add_edge", { edges: [{ id: "e", source: "a", target: "b" }] });
@@ -153,6 +167,7 @@ test("잘못된 요청은 이유를 알리고 문서를 바꾸지 않는다", as
   await refused("update_node", { id: "g", type: "process" }, "TYPE_MISMATCH");
   await refused("update_node", { id: "g", parentId: "h" }, "CYCLE");
   await refused("update_edge", { id: "nope", label: "x" }, "NOT_FOUND");
+  await refused("update_edge", { id: "nope" }, "NOT_FOUND");
   await refused("delete_node", { id: "nope" }, "NOT_FOUND");
   await refused("delete_edge", { id: "nope" }, "NOT_FOUND");
   await refused("toggle_group_collapse", { id: "a" }, "TYPE_MISMATCH");

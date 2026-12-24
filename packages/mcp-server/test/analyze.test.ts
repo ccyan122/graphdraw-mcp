@@ -63,6 +63,16 @@ test("src 구조, 같은 폴더의 스크립트, 패키지 자체를 지정한 �
   expect(edges(await run({}, "src/app"))).toEqual(["a.py::run -> b.py::f"]);
 });
 
+test.each([["패키지", { "repo/pkg/__init__.py": "", "repo/pkg/sub/__init__.py": "def top(): pass\n" }], ["__init__.py가 없는 폴더", {}]])("하위 폴더만 분석해도 상위부터 적은 절대 경로 import를 찾는다: %s", async (_, inits: Record<string, string>) => {
+  const packaged = Object.keys(inits).length > 0;
+  const result = await run({
+    ...inits,
+    "repo/pkg/sub/auth.py": "def login(): pass\n",
+    "repo/pkg/sub/use.py": `from pkg.sub.auth import login\nimport pkg.sub.auth\nfrom pkg.other import login as other\n${packaged ? "from pkg.sub import top\n" : ""}def one(): login()\ndef two(): pkg.sub.auth.login()\ndef three(): other()\n${packaged ? "def four(): top()\n" : ""}`,
+  }, "repo/pkg/sub");
+  expect(edges(result)).toEqual([...(packaged ? ["use.py::four -> __init__.py::top"] : []), "use.py::one -> auth.py::login", "use.py::two -> auth.py::login"]);
+});
+
 test("self와 super는 다른 파일의 부모 클래스까지 찾는다", async () => {
   expect(edges(await run({
     "base.py": "class Base:\n    def save(self): pass\n    def close(self): pass\n",
@@ -100,6 +110,17 @@ test("매개변수와 지역 변수가 가린 함수로는 연결하지 않는�
     "a.py": "import b\ndef load(): pass\ndef one(load): load()\ndef two():\n    load = 1\n    load()\ndef three():\n    return (lambda load: load())(1)\ndef four(b): b.f()\ndef five():\n    global load\n    load = 1\n    load()\n",
     "b.py": "def f(): pass\n",
   }))).toEqual(["a.py::five -> a.py::load"]);
+});
+
+test("컴프리헨션의 변수는 그 안에서만 바깥의 같은 이름을 가린다", async () => {
+  expect(edges(await run({ "a.py": [
+    "def f(): pass",
+    "def after(xs):\n    [f for f in xs]\n    f()",
+    "def inside(xs): return [f() for f in xs], {f() for f in xs}, {f(): 1 for f in xs}, list(f() for x in xs for f in x if f())",
+    "def first(): return [f for f in f()]",
+    "def walrus(xs):\n    [(f := x) for x in xs]\n    f()",
+    "[f() for f in []]",
+  ].join("\n") }))).toEqual(["a.py::after -> a.py::f", "a.py::first -> a.py::f"]);
 });
 
 test("같은 이름을 여러 번 정의해도 하나로 합친다", async () => {

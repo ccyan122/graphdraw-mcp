@@ -104,6 +104,26 @@ test("잘못된 메시지를 거부하고 계속 동작한다", async () => {
   expect(await good.reply("fine")).toMatchObject({ t: "applied", revision: 1 });
 });
 
+test("예상하지 못한 오류가 나면 그 연결만 닫고 계속 동작한다", async () => {
+  const { port, workspace } = await start();
+  const [a, b] = [await client(port), await client(port)];
+  const log = vi.spyOn(console, "error").mockImplementationOnce(() => {});
+  vi.spyOn(workspace, "goto").mockRejectedValueOnce(new Error("boom"));
+  a.send({ t: "tab.goto", tabId: "main" });
+  expect(await a.closed).toBe(1011);
+  expect(log).toHaveBeenCalledOnce();
+  b.send(tx("t1", add("n1")));
+  expect(await b.reply("t1")).toMatchObject({ t: "applied", revision: 1 });
+});
+
+test("txId의 형식이 잘못되면 그 값을 되돌려 보내지 않고 연결을 닫는다", async () => {
+  const { port } = await start();
+  const a = await client(port);
+  a.send(tx("../x", add("n1")));
+  expect(await a.closed).toBe(1008);
+  expect(a.inbox.filter((m) => m.t === "rejected")).toEqual([]);
+});
+
 test("저장하지 못하면 거부하고 문서를 되돌리며, 다음 변경은 처리한다", async () => {
   const { port, workspace } = await start();
   const a = await client(port);

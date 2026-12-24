@@ -47,7 +47,12 @@ export class WorkflowFile {
       console.warn(`파일이 외부에서 수정되어 사본을 남겼습니다: ${copy}`);
     }
     await writeAtomic(this.path, JSON.stringify(doc, null, 2));
-    this.#stamp = await this.#readStamp();
+    try {
+      this.#stamp = await this.#readStamp();
+    } catch (error) {
+      // 이미 저장했으므로 실패로 알리면 안 된다. 다음 저장 때 사본이 하나 더 생길 뿐이다
+      console.warn(`저장한 파일의 상태를 읽지 못했습니다: ${(error as Error).message}`);
+    }
   }
 
   async #readStamp(): Promise<string | null> {

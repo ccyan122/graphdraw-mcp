@@ -76,6 +76,19 @@ test("그룹 내부만 정렬하면 그룹의 자리는 고정되고 커진 만�
   await expect(layoutGraph(elk, doc, { groupId: "s" })).rejects.toThrow();
 });
 
+test("접힌 그룹의 내부를 정렬해도 화면에서 커지지 않으므로 바깥은 움직이지 않는다", async () => {
+  const doc = workflow([group("g", null, true, 0, 0), leaf("a", "g"), leaf("b", "g"), leaf("s", null, 100, 20)]);
+  const after = apply(doc, await layoutGraph(elk, doc, { groupId: "g" }));
+  expect(geometry(after, ["a", "b"])).not.toEqual(geometry(doc, ["a", "b"]));
+  expect(geometry(after, ["s"])).toEqual(geometry(doc, ["s"]));
+
+  // 접힌 조상도 마찬가지다
+  const nested = workflow([group("outer", null, true, 0, 0), group("g", "outer", false, 24, 64), ...[0, 1, 2].map((i) => leaf(`c${i}`, "g")), leaf("s", null, 100, 20)], [edge("c0", "c1"), edge("c1", "c2")]);
+  const inner = apply(nested, await layoutGraph(elk, nested, { groupId: "g" }));
+  expect(inner.nodes[0]!.size.width).toBeGreaterThan(nested.nodes[0]!.size.width);
+  expect(geometry(inner, ["s"])).toEqual(geometry(nested, ["s"]));
+});
+
 test("펼칠 자리가 비어 있으면 접힘 상태만 바뀐다", async () => {
   const doc = workflow([group("g", null, true), leaf("a", "g", 30, 70), leaf("b", null, 900, 0)]);
   expect(expandGroup(doc, "g")).toEqual([{ op: "node.update", id: "g", patch: { collapsed: false } }]);

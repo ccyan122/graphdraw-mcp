@@ -36,10 +36,8 @@ export function arrange(doc: Workflow, ops: Op[], loose: ReadonlySet<string>, to
     placeBelow(state, container, loose);
     if (container !== null && growToFit(state, container) && before.has(container)) grown.push(container);
   }
-  for (const id of grown) {
-    const group = state.get(id)!;
-    if (group.type === "group" && !group.collapsed) makeRoom(state, id, before.get(id)!);
-  }
+  // 안쪽부터 밀면 바깥 그룹의 원래 크기를 잃어, 오른쪽에 있던 이웃을 아래로 밀게 된다
+  for (const id of grown.reverse()) makeRoom(state, id, before.get(id)!);
   return [...ops, ...layoutOp(result.doc, state)];
 }
 

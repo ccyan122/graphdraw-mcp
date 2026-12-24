@@ -190,7 +190,10 @@ export function createMcpServer(workspace: Workspace): McpServer {
     annotations: { ...write, idempotentHint: true },
   }, ({ id, tabId, expectedRevision, ...input }) => {
     const patch = defined(input);
-    return edit("연결 수정", { tabId, expectedRevision }, () => (Object.keys(patch).length > 0 ? [{ op: "edge.update", id, patch }] : []));
+    return edit("연결 수정", { tabId, expectedRevision }, (doc) => {
+      if (!doc.edges.some((e) => e.id === id)) throw new Refusal("NOT_FOUND", `존재하지 않음: ${id}`);
+      return Object.keys(patch).length > 0 ? [{ op: "edge.update", id, patch }] : [];
+    });
   });
 
   server.registerTool("delete_edge", {

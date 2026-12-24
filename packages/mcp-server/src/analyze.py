@@ -28,6 +28,7 @@ STDLIB = getattr(sys, "stdlib_module_names", frozenset())
 # 대상이 list나 str일 때가 많아 이름만으로는 추정하지 않는다
 BUILTIN_METHODS = {name for kind in (str, bytes, bytearray, list, dict, set, tuple) for name in dir(kind) if not name.startswith("__")}
 Function = (ast.FunctionDef, ast.AsyncFunctionDef)
+Comprehension = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 Literal = (ast.Constant, ast.JoinedStr, ast.List, ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.SetComp, ast.DictComp)
 
 
@@ -75,6 +76,9 @@ class Project:
     def __init__(self, root: str) -> None:
         """폴더의 모든 파일을 읽고 정의와 import를 모읍니다."""
         self.root = os.path.abspath(root)
+        # 큰 저장소의 하위 폴더일 수 있어 "sub", "pkg.sub"처럼 상위 폴더를 붙인 이름도 이 폴더로 본다
+        parts = self.root.split(os.sep)
+        self.root_names = [".".join(parts[i:]) for i in range(len(parts) - 1, -1, -1)]
         self.modules: dict[str, Module] = {}
         self.files: list[Module] = []
         self.skipped: list[dict[str, str]] = []
@@ -157,11 +161,11 @@ class Project:
         """import 경로가 가리키는 저장소 안의 파일을 찾습니다."""
         if relative:
             return self.modules.get(name)
-        root_name = os.path.basename(self.root)
-        if name == root_name and "" in self.packages:
-            return self.modules[""]
-        if name.startswith(f"{root_name}.") and name[len(root_name) + 1 :] in self.modules:
-            return self.modules[name[len(root_name) + 1 :]]
+        for root_name in self.root_names:
+            if name == root_name and "" in self.packages:
+                return self.modules[""]
+            if name.startswith(f"{root_name}.") and name[len(root_name) + 1 :] in self.modules:
+                return self.modules[name[len(root_name) + 1 :]]
         # 폴더 자체가 패키지면 안의 파일은 앞에 패키지 이름을 붙여야만 가져올 수 있다
         if "" in self.packages:
             return None
@@ -290,9 +294,24 @@ class Project:
             self._visit(node.args, module, scope)
             self._visit(node.body, module, Scope(scope.source, scope.owner, {**scope.bindings, **{name: [] for name in argument_names(node.args)}}))
             return
+        if isinstance(node, Comprehension):
+            self._visit_comprehension(node, module, scope)
+            return
         if isinstance(node, ast.Call):
             self._record(node.func, module, scope)
         self._visit_children(node, module, scope)
+
+    def _visit_comprehension(self, node: ast.AST, module: Module, scope: Scope) -> None:
+        """반복 변수가 컴프리헨션 안에서만 바깥의 같은 이름을 가리게 합니다."""
+        # 첫 반복 대상만 바깥 범위에서 계산된다
+        first = node.generators[0].iter
+        self._visit(first, module, scope)
+        names = {name.id for generator in node.generators for name in target_names(generator)}
+        inside = Scope(scope.source, scope.owner, {**scope.bindings, **{name: [] for name in names}})
+        for child in ast.iter_child_nodes(node):
+            for part in ast.iter_child_nodes(child) if isinstance(child, ast.comprehension) else [child]:
+                if part is not first:
+                    self._visit(part, module, inside)
 
     def _enter(self, node: ast.AST, module: Module, scope: Scope) -> Scope:
         """정의 안쪽의 위치를 만듭니다. 함수 안에 중첩된 정의는 바깥 함수에 합칩니다."""
@@ -389,6 +408,11 @@ def argument_names(args: ast.arguments) -> set[str]:
     return {arg.arg for arg in every if arg}
 
 
+def target_names(generator: ast.comprehension) -> list[ast.Name]:
+    """컴프리헨션의 for가 값을 넣는 이름을 모읍니다."""
+    return [node for node in ast.walk(generator.target) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)]
+
+
 def own_nodes(body: list[ast.stmt]) -> Iterator[ast.AST]:
     """안쪽 함수와 클래스의 내용을 뺀 모든 노드를 찾습니다."""
     stack: list[ast.AST] = list(reversed(body))
@@ -421,10 +445,14 @@ def local_names(function: ast.AST, module: Module) -> dict[str, list[Import]]:
     """함수 안에서 새로 정해져 바깥의 같은 이름을 가리는 이름을 모읍니다."""
     names: dict[str, list[Import]] = {name: [] for name in argument_names(function.args)}
     shared: set[str] = set()
+    # 컴프리헨션의 반복 변수는 함수의 지역 변수가 아니다
+    loops: set[ast.Name] = set()
     for node in own_nodes(function.body):
         if isinstance(node, ast.Global):
             shared.update(node.names)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+        elif isinstance(node, ast.comprehension):
+            loops.update(target_names(node))
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node not in loops:
             names.setdefault(node.id, [])
         elif isinstance(node, (*Function, ast.ClassDef, ast.ExceptHandler)) and node.name:
             names.setdefault(node.name, [])

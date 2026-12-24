@@ -127,11 +127,12 @@ const structure = ({ nodes, edges }: Workflow) => JSON.stringify([
 
 export type State = Map<string, GraphNode>;
 
-/** 커진 그룹의 자리를 만든다. before는 커지기 전의 크기다. 부모도 커지면 한 단계씩 올라가며 반복한다. */
+/** 커진 그룹의 자리를 만든다. before는 커지기 전의 크기다. 부모도 커지면 한 단계씩 올라가며 반복한다. 접힌 그룹은 화면에서 커지지 않으므로 거기서 멈춘다. */
 export function makeRoom(state: State, groupId: string, before: Size): void {
   let id = groupId;
   while (true) {
     const group = state.get(id)!;
+    if (group.type === "group" && group.collapsed) return;
     const siblings = [...state.values()].filter((n) => n.parentId === group.parentId && n.id !== id);
     if (siblings.some((s) => overlaps(group, s))) pushAway(state, group, siblings, before);
     if (group.parentId === null) return;
