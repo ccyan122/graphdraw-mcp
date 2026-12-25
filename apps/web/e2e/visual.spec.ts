@@ -37,6 +37,17 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+test("축소하면 격자 선도 배율만큼 가늘어진다", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("graph-draw:grid", "lines"));
+  await open(page, { nodes: [node("a", "process", 0, 0), node("b", "process", 12000, 7500)] });
+  const readZoom = () => page.locator(".react-flow__viewport").evaluate((e) => new DOMMatrix(getComputedStyle(e).transform).a);
+  await expect.poll(readZoom).toBeLessThan(0.2); // 화면 맞춤이 끝나기를 기다린다
+  const zoom = await readZoom();
+  const widths = await page.locator(".react-flow__background-pattern").evaluateAll((lines) => lines.map((e) => parseFloat(getComputedStyle(e).strokeWidth)));
+  expect(widths).toHaveLength(2);
+  for (const width of widths) expect(width).toBeCloseTo(zoom, 2);
+});
+
 test("노드 300개에서 드래그 프레임 시간의 중앙값이 20ms 이하다", async ({ page }) => {
   const nodes = Array.from({ length: 300 }, (_, i) => node(`n${i}`, "process", (i % 20) * 240, Math.floor(i / 20) * 120, { subtext: "설명", tags: ["a", "b"] }));
   await open(page, { nodes });

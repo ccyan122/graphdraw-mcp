@@ -1,5 +1,5 @@
 import { Side, type GraphNode } from "@graph-draw/shared-schema";
-import { Background, BackgroundVariant, ConnectionMode, ReactFlow, type Connection, type OnNodeDrag } from "@xyflow/react";
+import { Background, BackgroundVariant, ConnectionMode, ReactFlow, useViewport, type Connection, type OnNodeDrag } from "@xyflow/react";
 import { addNode, connect, setFlowInstance } from "../actions.ts";
 import { dispatch, setDragging, setEditing, setFlow, useStore, type TextField } from "../store.ts";
 import { GroupCard } from "./GroupCard.tsx";
@@ -128,12 +128,20 @@ export function Canvas() {
       {grid === "dots" ? (
         <Background gap={20} size={1.5} />
       ) : (
-        <>
-          <Background id="minor" variant={BackgroundVariant.Lines} gap={20} className="grid-minor" />
-          <Background id="major" variant={BackgroundVariant.Lines} gap={100} className="grid-major" />
-        </>
+        <LineGrid />
       )}
     </ReactFlow>
+  );
+}
+
+/** 선 굵기는 배율을 따르지 않으므로, 축소할 때 직접 줄여야 촘촘해진 선이 노드를 덮지 않는다 */
+function LineGrid() {
+  const lineWidth = Math.min(1, useViewport().zoom);
+  return (
+    <>
+      <Background id="minor" variant={BackgroundVariant.Lines} gap={20} lineWidth={lineWidth} className="grid-minor" />
+      <Background id="major" variant={BackgroundVariant.Lines} gap={100} lineWidth={lineWidth} className="grid-major" />
+    </>
   );
 }
 
